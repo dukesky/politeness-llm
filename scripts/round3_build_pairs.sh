@@ -10,9 +10,18 @@
 #               passage = title + text, title-only products kept and flagged,
 #               allocation and cap set by PRODUCT23_ALLOCATION (see below)
 #
-# Both: passages cut at 512 words (flagged), seed 42, and every (qid, docid)
+# Both: passages cut at 1024 words (flagged), seed 42, and every (qid, docid)
 # that already exists in an earlier pairs file is excluded (the experiment key
 # has no dataset field).
+#
+# Word cap: the first build used 512 words and cut 12.9% of the product23
+# pairs (2.3% of treccovid), mostly in the relevant grades; the cap was raised
+# to 1024 before any collection.  The cap does not change which pairs are
+# sampled, only the over-long passages and their flags.  Before building, any
+# round-3 pairs file (and its flagship subsample) that was built with another
+# cap is MOVED to $DATA_DIR/inputs/superseded_cap<N>/ — never deleted, never
+# overwritten; an existing destination aborts the script.  After a rebuild the
+# flagship subsamples must be regenerated (scripts/make_flagship_sample.py).
 #
 # PRODUCT23_ALLOCATION must be set explicitly — it is a design decision:
 #   proportional : 11 per query, grade mix of the judged pool (about 89% grade 0)
@@ -65,6 +74,12 @@ done
 echo "== excluding keys from ${#EARLIER[@]} earlier pairs files =="
 [ "${#EARLIER[@]}" -gt 0 ] || { echo "[ERROR] no earlier pairs files under $IN"; exit 1; }
 
+MAX_WORDS=1024
+echo "== superseding round-3 pairs files built with a word cap other than $MAX_WORDS =="
+python -m src.build_pairs --max-words "$MAX_WORDS" --supersede-stale \
+    "$IN/pairs_treccovid.jsonl" "$IN/pairs_treccovid_flagship40.jsonl" \
+    "$IN/pairs_product23.jsonl" "$IN/pairs_product23_flagship40.jsonl"
+
 case "$PRODUCT23_ALLOCATION" in
     proportional) PS_CAP=11 ;;
     equal)        PS_CAP=16 ;;
@@ -79,6 +94,7 @@ esac
 
 python -m src.build_pairs --dataset treccovid --source qrels \
     --max-per-query "$TC_CAP" --allocation "$TRECCOVID_ALLOCATION" --seed 42 \
+    --max-words "$MAX_WORDS" \
     --exclude-keys-from "${EARLIER[@]}" \
     --out "$IN/pairs_treccovid.jsonl"
 
@@ -87,8 +103,9 @@ python -m src.build_pairs --dataset product23 --source qrels \
     --qrels-file "$PS/2023-product-qrels.txt" \
     --topics-file "$PS/2023-test-queries.tsv" \
     --max-per-query "$PS_CAP" --allocation "$PRODUCT23_ALLOCATION" --seed 42 \
+    --max-words "$MAX_WORDS" \
     --exclude-keys-from "${EARLIER[@]}" \
     --out "$IN/pairs_product23.jsonl"
 
-echo "== Round-3 pairs built (allocation: treccovid $TRECCOVID_ALLOCATION, product23 $PRODUCT23_ALLOCATION). =="
+echo "== Round-3 pairs built (word cap $MAX_WORDS; allocation: treccovid $TRECCOVID_ALLOCATION, product23 $PRODUCT23_ALLOCATION). =="
 echo "== Freeze the two pairs SHA256 fingerprints and the three source hashes above. =="

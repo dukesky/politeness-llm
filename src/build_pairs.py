@@ -57,9 +57,13 @@ Protocol note (round 1 vs round 2)
                (selecting queries on the label would condition on the outcome).
 
   Both: whitespace is collapsed, and a passage longer than ``--max-words``
-  (default 512 whitespace-delimited words, title included) is cut at a word
+  (default 1024 whitespace-delimited words, title included) is cut at a word
   boundary and flagged (``truncated``); ``n_words`` stores the length before
-  the cut.  ``--exclude-keys-from`` drops any (qid, docid) that already
+  the cut.  The cap was 512 in the first build; 12.9% of the product23 pairs
+  were cut, concentrated in the relevant grades, so it was raised to 1024
+  before anything was collected.  ``--supersede-stale`` moves a round-3 pairs
+  file that was built with another cap to ``superseded_cap<N>/`` next to it
+  (never deleted, never overwritten).  ``--exclude-keys-from`` drops any (qid, docid) that already
   exists in an earlier pairs file, because the experiment key
   (model_id, prompt_id, qid, docid, run) carries no dataset name and a reused
   (qid, docid) would be silently skipped by resume and by parse's dedupe.
@@ -115,7 +119,7 @@ DATASETS = {
 
 # Datasets built by build_new() (document eligibility + length cap).
 NEW_DATASETS = ("treccovid", "product23")
-DEFAULT_MAX_WORDS = 512
+DEFAULT_MAX_WORDS = 1024
 ASIN_RE = re.compile(r"^B0[0-9A-Z]{8}$")
 
 
@@ -242,6 +246,78 @@ def make_passage(title, body, max_words):
         b = b[:max_words - len(t)]
     parts = [" ".join(x) for x in (t, b) if x]
     return "\n".join(parts), n_words, truncated
+
+
+def cap_check(path, max_words):
+    """Does a round-3 pairs file look as make_passage(max_words) leaves it?
+
+    Returns (matches, old_cap): ``matches`` is True when every record has
+    min(n_words, max_words) words and the matching ``truncated`` flag;
+    ``old_cap`` is the longest truncated passage (the cap the file was built
+    with), or None when no record is truncated.
+    """
+    matches, old_cap = True, None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if "n_words" not in r or "truncated" not in r:
+                raise SystemExit(f"[ERROR] {path}: not a round-3 pairs file "
+                                 "(no n_words / truncated field)")
+            kept = len(r["passage"].split())
+            if r["truncated"]:
+                old_cap = max(old_cap or 0, kept)
+            if (kept != min(r["n_words"], max_words)
+                    or r["truncated"] != (r["n_words"] > max_words)):
+                matches = False
+    return matches, old_cap
+
+
+def supersede_stale(paths, max_words):
+    """Move pairs files built with another word cap to superseded_cap<N>/.
+
+    A file that already matches ``max_words`` stays (a rebuild reproduces it
+    byte for byte).  A file whose name extends a superseded file's stem with
+    "_" (its flagship subsample) moves with it.  Nothing is deleted; an
+    existing destination aborts the whole call before anything moves.
+    Returns the list of (source, destination) moves.
+    """
+    import os
+    import shutil
+
+    present = [p for p in paths if os.path.exists(p)]
+    for p in paths:
+        if p not in present:
+            print(f"[absent] {p}")
+    stale = {}
+    for p in present:
+        ok, old = cap_check(p, max_words)
+        if ok:
+            print(f"[keep] {p}: matches the {max_words}-word cap")
+        else:
+            stale[p] = old
+    for p in present:                       # subsamples follow their parent
+        for parent, old in list(stale.items()):
+            stem = os.path.splitext(os.path.basename(parent))[0]
+            if (p not in stale and os.path.dirname(p) == os.path.dirname(parent)
+                    and os.path.basename(p).startswith(stem + "_")):
+                stale[p] = old
+    moves = []
+    for p in present:
+        if p in stale:
+            label = stale[p] if stale[p] is not None else "unknown"
+            dest = os.path.join(os.path.dirname(p), f"superseded_cap{label}",
+                                os.path.basename(p))
+            if os.path.exists(dest):
+                raise SystemExit(f"[ERROR] {dest} already exists; nothing moved")
+            moves.append((p, dest))
+    for p, dest in moves:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        digest = sha256_file(p)
+        shutil.move(p, dest)
+        print(f"[superseded] {p} -> {dest}  (cap {max_words} now; SHA256 {digest})")
+    return moves
 
 
 def equal_cap(docids, grades, n, rng, n_grades):
@@ -566,7 +642,7 @@ def selftest():
         topics = os.path.join(tmp, "topics.tsv")
         rows = []
         for i in range(1, 61):
-            text = "" if i % 10 == 0 else " ".join(["word"] * (600 if i == 7 else 20))
+            text = "" if i % 10 == 0 else " ".join(["word"] * {7: 1100, 8: 600}.get(i, 20))
             rows.append({"docid": i, "title": f"Product {i}", "text": text})
         rows.append({"docid": 99, "title": "", "text": ""})          # empty -> excluded
         with gzip.open(corpus, "wt", encoding="utf-8") as f:
@@ -582,12 +658,12 @@ def selftest():
             f.write("102 0 99 2\n102 0 12345 1\n")                   # empty doc, missing doc
             f.write("102 0 031 1\n")                                 # duplicate (leading zero), conflicting grade
 
-        def build(alloc, mpq, exclude=frozenset(), name="out.jsonl"):
-            q, gr, dc, notes = load_product23(corpus, qrels, topics, 512)
+        def build(alloc, mpq, exclude=frozenset(), name="out.jsonl", cap=DEFAULT_MAX_WORDS):
+            q, gr, dc, notes = load_product23(corpus, qrels, topics, cap)
             out = os.path.join(tmp, name)
             (n_out, text) = quiet(build_new, "product23", q, gr, dc, notes,
                                   max_per_query=mpq, allocation=alloc, seed=42,
-                                  exclude=exclude, out_path=out, max_words=512)
+                                  exclude=exclude, out_path=out, max_words=cap)
             return [json.loads(l) for l in open(out)], text, sha256_file(out)
 
         recs, text, sha_a = build("proportional", 10)
@@ -612,14 +688,54 @@ def selftest():
               "product23 equal, cap 16: query without grade 3 is kept")
         recs_all, _, _ = build("proportional", None)
         by = {r["docid"]: r for r in recs_all}
-        check(by["7"]["truncated"] and by["7"]["n_words"] == 602 and len(by["7"]["passage"].split()) == 512,
-              "long product cut to 512 words and flagged")
+        check(DEFAULT_MAX_WORDS == 1024, "round-3 word cap is 1024")
+        check(by["7"]["truncated"] and by["7"]["n_words"] == 1102 and len(by["7"]["passage"].split()) == 1024,
+              "long product cut to 1024 words and flagged")
+        check(not by["8"]["truncated"] and by["8"]["n_words"] == 602 and len(by["8"]["passage"].split()) == 602,
+              "a 602-word product is whole under the 1024-word cap")
+        recs_512, _, _ = build("proportional", None, name="cap512.jsonl", cap=512)
+        by512 = {r["docid"]: r for r in recs_512}
+        check([r["docid"] for r in recs_512] == [r["docid"] for r in recs_all]
+              and by512["8"]["truncated"] and len(by512["8"]["passage"].split()) == 512
+              and all(by512[d] == by[d] for d in by if d not in ("7", "8")),
+              "the cap changes only the over-long passages, not which pairs are sampled")
         check(by["10"]["title_only"] and by["10"]["passage"] == "Product 10", "title-only product kept and flagged")
         check(by["31"]["rel"] == 1 and by["31"]["query"] == "glass teapot", "max grade kept; query whitespace collapsed")
         check("99" not in by and "12345" not in by, "ineligible documents never sampled")
 
         recs_ex, text, _ = build("proportional", None, exclude={("100", "1"), ("100", "2")})
         check(len(recs_ex) == len(recs_all) - 2 and "(excluded): 2" in text, "--exclude-keys-from removes colliding keys")
+
+        # -- supersede_stale -------------------------------------------------
+        import shutil
+        inp = os.path.join(tmp, "inputs")
+        os.makedirs(inp)
+        main_f = os.path.join(inp, "pairs_product23.jsonl")
+        sub_f = os.path.join(inp, "pairs_product23_flagship40.jsonl")
+        other_f = os.path.join(inp, "pairs_treccovid.jsonl")
+        shutil.copy(os.path.join(tmp, "cap512.jsonl"), main_f)
+        with open(sub_f, "w") as f:                      # a subsample without any long passage
+            f.writelines(json.dumps(r) + "\n" for r in recs_512 if r["docid"] in ("1", "2"))
+        check(cap_check(main_f, 512) == (True, 512) and cap_check(main_f, 1024) == (False, 512),
+              "cap_check recognises the cap a file was built with")
+        check(cap_check(sub_f, 1024) == (True, None), "a file without long passages matches any larger cap")
+        sha_main = sha256_file(main_f)
+        moves, _ = quiet(supersede_stale, [main_f, sub_f, other_f], 1024)
+        old_dir = os.path.join(inp, "superseded_cap512")
+        check([d for _, d in moves] == [os.path.join(old_dir, os.path.basename(x)) for x in (main_f, sub_f)]
+              and not os.path.exists(main_f) and not os.path.exists(sub_f),
+              "cap-512 file and its flagship subsample move to superseded_cap512/")
+        check(sha256_file(os.path.join(old_dir, "pairs_product23.jsonl")) == sha_main, "moved file is byte-identical")
+        shutil.copy(os.path.join(tmp, "out.jsonl"), main_f)          # the cap-1024 build
+        moves, _ = quiet(supersede_stale, [main_f, sub_f], 1024)
+        check(moves == [] and os.path.exists(main_f), "a file that matches the current cap stays in place")
+        shutil.copy(os.path.join(tmp, "cap512.jsonl"), main_f)
+        try:
+            quiet(supersede_stale, [main_f], 1024)
+            refused = False
+        except SystemExit:
+            refused = True
+        check(refused and sha256_file(main_f) == sha_main, "an existing destination is never overwritten")
 
         # -- treccovid with an injected fake dataset -------------------------
         Q = namedtuple("Q", "query_id title description narrative")
@@ -647,11 +763,11 @@ def selftest():
                 docs["noabs"] = D("noabs", "Title only", "", "", "  ")
                 return Store(docs)
 
-        q, gr, dc, notes = load_treccovid(512, ds=FakeDS())
+        q, gr, dc, notes = load_treccovid(DEFAULT_MAX_WORDS, ds=FakeDS())
         out = os.path.join(tmp, "tc.jsonl")
         _, text = quiet(build_new, "treccovid", q, gr, dc, notes, max_per_query=10,
                         allocation="proportional", seed=42, exclude=frozenset(),
-                        out_path=out, max_words=512)
+                        out_path=out, max_words=DEFAULT_MAX_WORDS)
         recs = [json.loads(l) for l in open(out)]
         check(len(recs) == 10 and Counter(r["rel"] for r in recs) == Counter({0: 6, 1: 2, 2: 2}),
               "treccovid proportional 12/4/4 -> 6/2/2")
@@ -692,6 +808,10 @@ def main():
                     help="passage length cap in whitespace-delimited words")
     ap.add_argument("--exclude-keys-from", nargs="*", default=[], metavar="JSONL",
                     help="earlier pairs files; their (qid, docid) keys are excluded")
+    ap.add_argument("--supersede-stale", nargs="+", metavar="JSONL",
+                    help="move the given round-3 pairs files that were built with "
+                         "a word cap other than --max-words to superseded_cap<N>/ "
+                         "and exit (nothing is deleted)")
     ap.add_argument("--corpus", help="product23: corpus-simple.jsonl.gz")
     ap.add_argument("--qrels-file", help="product23: NIST qrels file")
     ap.add_argument("--topics-file", help="product23: NIST topics tsv")
@@ -699,6 +819,9 @@ def main():
 
     if args.selftest:
         selftest()
+        return
+    if args.supersede_stale:
+        supersede_stale(args.supersede_stale, args.max_words)
         return
     if not args.dataset or not args.out:
         ap.error("--dataset and --out are required")
