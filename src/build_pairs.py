@@ -556,6 +556,8 @@ def selftest():
     g2 = {d: (0 if i < 19 else 3) for i, d in enumerate(docids)}
     got = equal_cap(docids, g2, 12, random.Random(42), 4)
     check(Counter(g2[d] for d in got) == Counter({0: 3, 3: 1}), "equal_cap takes what exists for a short grade")
+    got = equal_cap(docids, g, 16, random.Random(42), 4)
+    check(Counter(g[d] for d in got) == Counter({0: 4, 1: 4, 2: 3}), "equal_cap quota 16//4=4 per grade (the round-3 product23 setting)")
 
     with tempfile.TemporaryDirectory() as tmp:
         # -- product23 fixtures ---------------------------------------------
@@ -603,11 +605,11 @@ def selftest():
         _, _, sha_b = build("proportional", 10)
         check(sha_a == sha_b, "same seed -> same SHA256")
 
-        recs, text, _ = build("equal", 12)
-        check(Counter(r["rel"] for r in recs if r["qid"] == "100") == Counter({0: 3, 1: 3, 2: 3, 3: 1}),
-              "product23 equal: 3 per grade, short grade takes what exists")
-        check(Counter(r["rel"] for r in recs if r["qid"] == "102") == Counter({0: 3, 1: 3, 2: 3}),
-              "product23 equal: query without grade 3 is kept")
+        recs, text, _ = build("equal", 16)
+        check(Counter(r["rel"] for r in recs if r["qid"] == "100") == Counter({0: 4, 1: 4, 2: 3, 3: 1}),
+              "product23 equal, cap 16: 4 per grade, short grade takes what exists")
+        check(Counter(r["rel"] for r in recs if r["qid"] == "102") == Counter({0: 4, 1: 4, 2: 4}),
+              "product23 equal, cap 16: query without grade 3 is kept")
         recs_all, _, _ = build("proportional", None)
         by = {r["docid"]: r for r in recs_all}
         check(by["7"]["truncated"] and by["7"]["n_words"] == 602 and len(by["7"]["passage"].split()) == 512,

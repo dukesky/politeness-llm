@@ -16,7 +16,8 @@
 #
 # PRODUCT23_ALLOCATION must be set explicitly — it is a design decision:
 #   proportional : 11 per query, grade mix of the judged pool (about 89% grade 0)
-#   equal        : 12 per query = 3 per grade, about balanced
+#   equal        : 16 per query = at most 4 per grade, not refilled when a
+#                  grade is short (22 of the 186 queries have no grade 3)
 #
 # Downloads (to $DATA_DIR/inputs/product23/, skipped when present):
 #   corpus-simple.jsonl.gz  571 MB  Hugging Face trec-product-search/
@@ -66,7 +67,7 @@ echo "== excluding keys from ${#EARLIER[@]} earlier pairs files =="
 
 case "$PRODUCT23_ALLOCATION" in
     proportional) PS_CAP=11 ;;
-    equal)        PS_CAP=12 ;;
+    equal)        PS_CAP=16 ;;
     *) echo "[ERROR] PRODUCT23_ALLOCATION must be proportional or equal"; exit 1 ;;
 esac
 TRECCOVID_ALLOCATION="${TRECCOVID_ALLOCATION:-proportional}"
