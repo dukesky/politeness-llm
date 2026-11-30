@@ -14,6 +14,10 @@ Usage:
     # round 2 (dl22 is SEALED — it is refused unless --unseal-dl22 is given)
     python scripts/validate_model.py --model deepseek/deepseek-v4.1-flash \\
         --datasets dl21,antique --data-dir $DATA_DIR
+
+    # round 3 (one dataset per call; TREC-COVID kappa is on the folded 0-2 scale)
+    python scripts/validate_model.py --model google/gemini-3.5-flash \\
+        --datasets treccovid --fold primary --data-dir $DATA_DIR
 """
 
 import argparse
@@ -24,7 +28,8 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from src.qrels import assert_not_sealed, load_qrels, parse_datasets  # noqa: E402
+from src.qrels import (FOLD_NAMES, apply_judge_fold, assert_not_sealed,  # noqa: E402
+                       load_qrels, parse_datasets)
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +88,9 @@ def main():
     ap.add_argument("--flagship-pairs", nargs="+", default=None, metavar="JSONL",
                     help="one or more frozen pairs files; restricts analysis to "
                          "those (qid, docid) pairs only (use for flagship models)")
+    ap.add_argument("--fold", choices=FOLD_NAMES, default="primary",
+                    help="judge-score fold for datasets with fewer than four "
+                         "human levels (treccovid); ignored elsewhere")
     args = ap.parse_args()
 
     datasets = parse_datasets(args.datasets)
@@ -126,6 +134,13 @@ def main():
     from src.metrics import between_vs_within_level
 
     qrels = load_qrels(datasets)
+
+    # Three-level human scale: kappa is computed on the folded judge score.
+    df, fold = apply_judge_fold(df, datasets, args.fold)
+    if fold is not None:
+        print(f"[fold] judge score folded with '{args.fold}': "
+              f"0,1,2,3 -> {','.join(map(str, fold))} "
+              f"(human scale 0-{max(fold)}); kappa is on the folded scale")
 
     table = per_variant_kappa(df, qrels)
 

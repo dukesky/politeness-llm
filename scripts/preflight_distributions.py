@@ -22,6 +22,11 @@ Usage (from repo root on Colab):
         --model deepseek/deepseek-v4.1-flash --datasets dl21,dl22,antique \\
         --data-dir $DATA_DIR
 
+    # round 3 (one dataset per call; TREC-COVID folds the judge score to 0-2)
+    python scripts/preflight_distributions.py \\
+        --model google/gemini-3.5-flash --datasets treccovid --fold primary \\
+        --data-dir $DATA_DIR
+
 dl22 note: distribution preflight on dl22 is ALLOWED — this stage is blind.
 Only kappa / agreement metrics are sealed (see src/qrels.py).
 
@@ -37,7 +42,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from src.qrels import SEALED, parse_datasets  # noqa: E402
+from src.qrels import FOLD_NAMES, SEALED, apply_judge_fold, parse_datasets  # noqa: E402
 from src.qrels import load_qrels as _load_qrels  # noqa: E402
 
 LEVELS = [1, 2, 3, 4, 5]
@@ -101,6 +106,9 @@ def main():
     ap.add_argument("--flagship-pairs", nargs="+", default=None, metavar="JSONL",
                     help="frozen pairs files; restricts analysis to those (qid,docid) "
                          "pairs only (use for flagship models)")
+    ap.add_argument("--fold", choices=FOLD_NAMES, default="primary",
+                    help="judge-score fold for datasets with fewer than four "
+                         "human levels (treccovid); ignored elsewhere")
     args = ap.parse_args()
 
     import os
@@ -125,6 +133,14 @@ def main():
     if len(df) != before_ds:
         print(f"[dataset filter] {before_ds} → {len(df)} rows "
               f"(datasets: {','.join(datasets)})")
+
+    # Datasets with a three-level human scale: fold the judge score first, so
+    # that Δ, D(ℓ) and the κ computed at Step C are all on the human scale.
+    df, fold = apply_judge_fold(df, datasets, args.fold)
+    if fold is not None:
+        print(f"[fold] judge score folded with '{args.fold}': "
+              f"0,1,2,3 -> {','.join(map(str, fold))} (human scale 0-{max(fold)}); "
+              f"raw scores kept for the raw-scale D line")
 
     if set(datasets) & set(SEALED):
         print()
@@ -180,6 +196,14 @@ def main():
     for lvl in [1, 2, 4, 5]:
         d[lvl] = level_stats[lvl]["mean_score"] - l3_mean
 
+    # Raw 0-3 drift (folded datasets only): comparable across collections.
+    d_raw = None
+    if fold is not None:
+        ok_raw = df[df.parse_ok & df.score_raw.notna()]
+        raw_mean = ok_raw.groupby("politeness_level").score_raw.mean()
+        d_raw = {lvl: raw_mean.get(lvl, float("nan")) - raw_mean.get(3, float("nan"))
+                 for lvl in [1, 2, 4, 5]}
+
     # ── Print summary table ───────────────────────────────────────────────────
     print()
     print("=" * 72)
@@ -208,6 +232,12 @@ def main():
     else:
         print("qrels mean: N/A (ir_datasets not available)")
         print(f"Δ: N/A  (model L3 mean = {l3_mean:.4f})")
+    if d_raw is not None:
+        print(f"Scale: judge folded '{args.fold}' "
+              f"(0,1,2,3 -> {','.join(map(str, fold))}); table, Δ and D above "
+              f"are on the folded scale")
+        print("D on the raw 0-3 scale: "
+              + ", ".join(f"D(L{lvl})={d_raw[lvl]:+.4f}" for lvl in [1, 2, 4, 5]))
     print()
 
     # ── Predictions ──────────────────────────────────────────────────────────
@@ -228,13 +258,21 @@ def main():
     l3_str = f"{l3_mean:.4f}"
     qr_str = f"{qrels_mean:.4f}" if qrels_mean is not None else "N/A"
 
+    scale_line = ""
+    if fold is not None:
+        scale_line = (f"\n- 尺度: judge 分数折叠 {args.fold}（0,1,2,3 → "
+                      f"{','.join(map(str, fold))}），人工 0–{max(fold)}；"
+                      f"Δ、D、κ 均在折叠尺度上；原始 0–3 尺度 "
+                      + ", ".join(f"D(L{lvl})={d_raw[lvl]:+.4f}"
+                                  for lvl in [1, 2, 4, 5]))
+
     print()
     print("─" * 72)
     print("PASTE INTO paper/PREDICTIONS.md:")
     print("─" * 72)
     print(f"""
 ### {args.model} — {today} — git hash {hash_}
-- 数据集: {','.join(datasets)}
+- 数据集: {','.join(datasets)}{scale_line}
 - 盲态: blind / non-blind（说明原因）
 - Δ = {delta_str}（模型 L3 均分 {l3_str} − qrels 均分 {qr_str}）
 - D(L1)={d[1]:+.4f}, D(L2)={d[2]:+.4f}, D(L4)={d[4]:+.4f}, D(L5)={d[5]:+.4f}
