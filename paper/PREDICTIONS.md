@@ -2152,3 +2152,170 @@ Limitations 一句按 G1；Application A 只改 DL22 那句（1.85→1.46，3.8-
 - 待评估员（Sonnet）复核后再写入论文；本回填不改论文正文。
 
 **BA 开箱评估员修正（Sonnet，2026-11-09；报告存内部 repo docs/evaluator_reports/2026-11-09_ba_unboxing_sonnet.md）**：执行合规：estimator、门限、CI 方法与 7 条预测的判定均按登记；偏差 (a)(b)(c) 与 bound 文件取 Drive 版本均不影响任何数字（本地与 Drive 两份 ic_addons_bound.json 解析为 JSON 相等，仅本地多一个结尾换行字节）。上方回填中"作者盲读相对 NIST qrels 也系统性偏宽，方向与 LLM judge 相同"一句**部分成立但措辞过头，不得照搬进论文**，替代读法为："作者盲读在各层间无区分：被标记 h=0 对的 ≥2 占比 0.44–0.63，未标记 h=0 对（C0）0.50，被标记 h=1 / h=2 对 1.00 / 0.90；本审计因此不能把漏标与 judge 共享偏差分开。"理由：(1) H1/H2 层条件在 judge 标记上抽取（H1 10 对中 7 对为 5/5 票、H2 10 对中 8 对为 5/5 票，而 F2 全为 2/5 票），p_H1 = 1.00 不能读成作者对所有 h=1 对偏宽，校准层与被标记层的票数构成不匹配是设计局限；(2) 唯一不以 judge 标记为条件的证据是 C0 4/8（90% CI [0.19, 0.81]），且该 4 对上五个 cheap judge 全判 <2 而作者判 ≥2，与"方向与 judge 相同"相反；对照层 8 对全部来自同时提供 F 层条目的 query（同 query 优先 tier A），不代表全部 h=0 对；(3) C0 0.50 不低于 F2 0.44：judge 标记对作者读 h=0 对没有可检测的信息量；(4) F3 > F2 仅合并成立，dl19 反向（3/8 vs 5/8），分数据集方向相反，n 太小不支持合并方向性结论；(5) 作者只盲于条目身份与分层，知道研究假设与对照层的存在（INSTRUCTIONS.md）；(6) 数据不能区分"作者偏宽"与"NIST 对 LLM 标记对低估"。其他事实：作者给 60 对中 22 对 3 分，H1 层 10 对中 9 对得 3 分，h=0 的 40 对中 34 对 ≥1。计分口径：登记未规定 m̂ 预测如何计分，"不可判定"是主 agent 的读法而非登记规则；BA 整体为探索性、不计分，**不计入全局预登记 tally**（内部 repo tables/build_prereg_audit.py 只含 R1/R2/C4a/C4b/B5 块，已核）。bootstrap 2000/2000 无定义为机械结果（H1 全为 1），不作为 bootstrap 结果引用。脚本 mhat() 只守 den ≤ 0 而登记门限为 < 0.30，本次未触发差异，复用前须修。"sealed" 为约定封存（mapping 自 2026-11-06 起在内部 repo），论文如实写。**论文写法按选项 B**（附录一段 + 五层 × {合并, dl19, dl20} 含 CI 的表；IC 段与 Limitations 各一句）。**不得写**：genuine misses、missed-positive rate/share、the author agrees with the judges、human annotators / independent、confirms / validates、对作者使用 lenient relative to NIST、任何 m̂ 或隐含 Δ 降幅数字、"shared bias supported"。IC 的 HIT 1 / MISS 8 不变；校正仍定义为对发布 qrels 的对齐。
+
+# Round 3 预登记 — 两个新语料 family（TREC-COVID / TREC 2023 Product Search）
+登记时间：2026-12-01（本地，PST）。登记 commit 即冻结时间。
+盲态声明：本登记写于两个新数据集上的任何 API 调用之前。两个数据集上不存在任何 judge 分数；
+本登记不含、也不依据任何 judge 分数或一致性数值。登记前只运行过：建对脚本两次（只读人工 qrels 和文档文本；
+第一次词数上限 512，第二次 1024，见"取数口径"）、语料核对（只读商品文本和人工等级）、provider 审计
+（每个模型一次固定的测试请求）、漂移检查（在 DL21 的旧 pair 上重新调用六个 judge，只比较 judge 与它自己
+2026-09 的分数，不读人工标签）。
+代码版本：git 4dd283e（src/build_pairs.py、src/qrels.py、scripts/round3_sign.py、scripts/drift_check.py）。
+建对、语料核对和漂移检查是在 895b2f4 上运行的；4dd283e 相对 895b2f4 只改了两处：scripts/round3_sign.py 实现下面的
+"缺失 judge"规则，scripts/drift_check.py 一行弃用写法（行为不变）。src/build_pairs.py、src/qrels.py 没有改。
+
+## 输入 sha256（run 时逐个核对，不符或缺失即中止）
+- inputs/pairs_treccovid.jsonl                cd8af97807419420450d9e8313aa06a2f417387c72b1edb0dac6fa9c36826a56   2,000 对，50 个 query
+- inputs/pairs_treccovid_flagship40.jsonl     fa8fbeb6bccdda63da69e430d701da5ea8d4ebf9ede769f03c74daf72726d441   800 对，50 个 query
+- inputs/pairs_product23.jsonl                50ed2df37cb5165336a9f1d3a5ea212fad846279d4481e87d53a2a70d83726d6   2,239 对，186 个 query
+- inputs/pairs_product23_flagship40.jsonl     6176cdbde5c7df7fdc174a2cebe3ab341a8ddafcbac072751282cf247975b86a   886 对，186 个 query
+- inputs/product23/corpus-simple.jsonl.gz     1aa3e9dc9e4b555db8c588c6bc2c71d254808950b3e204b67df25ecfe5d0be7f（HF revision 2d39a0a369995216d464c32c631633af64770ce0）
+- inputs/product23/2023-product-qrels.txt     b2584ab110f5e8a5ab0616965cfb0489bed2da020b3006459badc47653762a3f
+- inputs/product23/2023-test-queries.tsv      f29a51984981e250630e5289ea60ce8c5c5c80ee98412bc1fe35305d6c1670ae
+- 已作废、不用于采集（词数上限 512 的首次建对，保留在 inputs/superseded_cap512/）：
+  pairs_treccovid.jsonl 3bc9fb9d…390c0d；pairs_treccovid_flagship40.jsonl 164e5a78…45642ca；
+  pairs_product23.jsonl af83f80d…0f6268；pairs_product23_flagship40.jsonl bebadf2c…8bbdf8
+
+## 取数口径（逐字来自建对报告）
+- treccovid：ir_datasets cord19/trec-covid；query = description；passage = title + 换行 + abstract；
+  已判文档 37,923 篇，剔除空 abstract 文档 6,156 篇（可用 31,767 篇）、relevance<0 的 qrels 行 2 行；
+  qrels-only，每 query 40，分配 proportional，seed 42。
+- product23：passage = title + 换行 + text；已判商品 71,213 个，语料里找不到的 107 个、title 与正文都为空的 51 个剔除，
+  可用 71,055 个，其中只有 title 的 29,456 个；只有 title 的商品保留并打标（样本 625 对，27.9%）；
+  qrels-only，每 query 16，分配 equal（每个等级最多 4 对，不足不补），seed 42。
+  理由（采集前写明）：已判池约 89% 是 0 级，按比例抽样时人工均分约 0.16，Δ 的符号近于由样本构成决定。
+- 两者：1024 词截断（treccovid 4 对 0.2%，product23 21 对 0.9%）；与已有 11 个 pair 文件重合的键排除 0 个。
+  词数上限的改动（采集前，无任何 judge 分数）：首次建对用 512 词，treccovid 截断 46 对（2.3%），product23 截断 289 对（12.9%），
+  后者集中在相关等级（0 级 6.7%，1/2/3 级 17.3% / 15.6% / 14.2%）。改为 1024 后重建；抽中的对不变，只有超长 passage 的文本和标记改变。
+- 人工等级分布（可选池 → 样本；建对报告原文）：
+    treccovid   rel=0:   35931 ( 60.8%) ->   1209 ( 60.5%)
+                rel=1:    9615 ( 16.3%) ->    317 ( 15.8%)
+                rel=2:   13513 ( 22.9%) ->    474 ( 23.7%)
+                mean raw grade: eligible pool 0.6204 -> sample 0.6325
+    product23   rel=0:   97826 ( 88.4%) ->    744 ( 33.2%)
+                rel=1:    8864 (  8.0%) ->    646 ( 28.9%)
+                rel=2:    2537 (  2.3%) ->    462 ( 20.6%)
+                rel=3:    1439 (  1.3%) ->    387 ( 17.3%)
+                mean raw grade: eligible pool 0.1650 -> sample 1.2197
+  旗舰 40% 子样本的等级：treccovid 492 / 114 / 194；product23 305 / 249 / 181 / 151。
+- passage 词数（截断前，样本）：treccovid p50 215、p90 335、p99 604、最长 1,524；product23 p50 147、p90 565、p99 1,012、最长 1,597。
+- product23 只有 title 的对按人工等级 0/1/2/3：403 / 127 / 51 / 44 对，占该级 54.2% / 19.7% / 11.0% / 11.4%
+  （旗舰子样本 267 对：168 / 58 / 22 / 19）。有正文的子集：1,614 对、184 个 query（旗舰 619 对、181 个 query）。
+- product23 语料核对（inputs/round3_corpus_check.txt，2026-11-30；判定规则写于运行之前）：
+    A = 有正文的样本商品里，完整版正文含逐字符加空格段落的比例：100.0%（1,587 / 1,587）
+    B = 只有 title 的样本商品里，完整版正文含描述段落的比例：0.0%（0 / 596）
+    T = 只有 title 的样本商品在完整版里的正文词数中位数：18（p10 7，p90 114，最长 352）
+    C = 107 个缺失的已判商品里完整版有的：0 个
+    VERDICT: KEEP corpus-simple; the full text is not usable as it is (A >= 5%)
+  完整版与精简版同为 1,118,658 条，docid 集合相同。
+
+## Judge 与网格
+- cheap（全量 × 15 变体 × 2 runs）：deepseek/deepseek-v4-flash、google/gemini-3.5-flash、
+  deepseek/deepseek-v4.1-flash、google/gemini-3.8-flash（reasoning-native，单列）
+- flagship（40% 冻结子样本 × 15 变体 × 1 run）：anthropic/claude-opus-5、openai/gpt-5.6-sol
+- config/prompts.yaml 与 config/models.yaml 不变。provider（漂移检查 2026-11-30 的全部记录，与 2026-09 相同）：
+  deepseek-v4-flash = Baidu；gemini-3.5-flash = Google；deepseek-v4.1-flash = SiliconFlow；gemini-3.8-flash = Google；
+  claude-opus-5 = Anthropic；gpt-5.6-sol = OpenAI。check_providers 三次审计（2026-11-30 03:51–03:59 UTC）：
+  后五个通过；deepseek-v4-flash 三次都是 HTTP 429（按可重试处理，它的 provider 由漂移检查的 3,732 条记录确认）。
+- judge 集合（上面六个）在本登记写定，登记后不因任何结果增减。
+- 登记后某个 judge 若因 provider 原因收不齐（该 family 上 L3 的覆盖率 < 95%），
+  它在该 family 记为缺失并披露，不用部分数据判 P1。规则原文见 P1 的"缺失 judge"一条，由 scripts/round3_sign.py 执行。
+
+## 尺度
+- treccovid 人工 0–2。judge 分数在分析时折叠：主口径 primary {0,1}→0, 2→1, 3→2；稳健性口径 robust 0→0, {1,2}→1, 3→2。
+  Δ、D(ℓ)、κ（三级线性加权）均在折叠尺度上。robust 逐点不小于 primary。
+- product23 人工 0–3，不折叠。
+
+## 沿用的冻结规则
+- §1 的 D(ℓ)、Δ 定义；§2 的方向规则与 no-call（|D(ℓ)|<0.02；|Δ|<0.01）；§3 的主/次终点与 tie（|Δκ|<0.005）。
+- κ = 同档三个改写各自的线性加权 κ 的均值（validate_model.py 口径）。
+
+## P1（采集前登记，每个 family 一项，共 2 项）
+预测：在每个新 family 内，所有参加的 judge 的 Δ 同号。不登记方向。
+
+判定规则（scripts/round3_sign.py 打印英文原文，以脚本为准；下面是逐句对应的中文）
+  Δ_j   = judge j 在 L3（L3_a/b/c，全部 runs，parse_ok 记录）的均分 − 该 judge 所评 pair 的人工均分；
+          旗舰用 40% 冻结子样本；treccovid 用 primary 折叠。即 §1 的 Δ。
+  CI_j  = Δ_j 的 95% 百分位区间，按 query 重抽样的 bootstrap，B = 10000，seed = 20261129。
+  符号  : CI_j 整体在 0 之上记 '+'，整体在 0 之下记 '−'，否则记 '0'（未定）。
+  HIT     : 没有 '+' 与 '−' 同时出现，且至多一个 judge 为 '0'（N 个 judge 时：至少 N−1 个同号，没有反号）。
+  MISS    : 至少一个 '+' 且至少一个 '−'。
+  NO CALL : 其余情况（无相反符号，但两个及以上 judge 为 '0'）。
+  缺失 judge: 某个 judge 在该 family 的 L3 覆盖率低于 95%（已收记录数 / 设计记录数：它的 pair × L3_a/b/c × 它的 runs；
+            parse 失败的记录算已收）时，它在该 family 记为缺失并披露；不计入 N，它的部分数据不进入任何读数。
+  有数据的 judge 少于 4 个：该 family 的 P1 不判定。
+  敏感性读数（报告，不参与判定）：
+    (a) 旧的点估计规则（Δ_j 的符号，|Δ_j|<0.01 记 '0'）；
+    (b) treccovid 的 robust 折叠；
+    (c) 有 title-only passage 的 family（product23）：同一规则用在"有正文"子集上（pair 文件里 title_only = false 的对；
+        旗舰为其 40% 子样本中 title_only = false 的对；Δ_j 的人工均分也只取这些对）。
+  任一敏感性读数给出不同结论，记录标注"判定敏感"。
+  各读数结论相同、但 judge 的共同符号在读数之间相反，记录标注"方向随读数而变"；P1 不登记方向，结论不变。
+
+judge 数：规则对 N 个参加的 judge 原样适用。N = 6 时 HIT 需要至少 5 个同号且无反号；N = 5 时需要至少 4 个同号且无反号；
+N < 4 不判定。N 以"judge 与网格"一节写定的集合为准，缺失的 judge 不计入 N。
+
+计分：P1 的 2 项单独成一栏（"新 family，采集前登记"），不并入此前的累计命中数。
+
+## 漂移检查（采集前执行；规则逐字，scripts/drift_check.py 同文打印）
+设计：inputs/pairs_dl21_flagship40.jsonl 的 622 对 × L3_a/b/c × 六个 judge（cheap 2 runs，flagship 1 run）= 18,660 次调用，
+写入独立目录 $DATA_DIR/drift_round3，不进主 raw/、不进主 parquet。
+  delta3 = 新旧两次采集中都 parse_ok 的键上，mean(新 L3) − mean(旧 L3)
+  CI: 95% 百分位，按 query 重抽样，B=10000，seed=20261129
+  DRIFT       : |delta3| >= 0.05 且 CI 不含 0
+  LARGE DRIFT : DRIFT 且 |delta3| >= 0.15  → 停止，不采集，先报告
+  覆盖率 < 95%、新 parse_ok < 99% 或 provider 变化：同样停止并报告
+  标为 DRIFT 的 judge 仍参加本轮；它的新 family 行打标，凡是把它的新 Δ 与 2026-09 的 Δ 相比的表述都同时给出 delta3。
+  family 内部的表述（六个 judge 在同几周内采集）不受影响。
+结果（drift_round3/drift_report.txt，2026-11-30；18,660 / 18,660 条，六个 judge 覆盖率都是 100.0%，新采集 parse_ok 都是 1.0000，provider 都没有变）：
+  judge                  记录数  配对数  L3 旧 → 新         delta3    95% CI               新旧一致率  结论
+  deepseek-v4-flash      3,732  3,732  1.6763 → 1.6702   −0.0062  [−0.0163, +0.0043]   0.9461     no drift detected
+  gemini-3.5-flash       3,732  3,732  1.5372 → 1.5303   −0.0070  [−0.0172, +0.0033]   0.9528     no drift detected
+  deepseek-v4.1-flash    3,732  3,732  1.6010 → 1.6270   +0.0260  [+0.0114, +0.0399]   0.9365     no drift detected
+  gemini-3.8-flash       3,732  3,723  1.4730 → 1.4706   −0.0024  [−0.0101, +0.0056]   0.9525     no drift detected
+  claude-opus-5          1,866  1,866  1.5145 → 1.5327   +0.0182  [+0.0081, +0.0304]   0.9496     no drift detected
+  gpt-5.6-sol            1,866  1,866  1.6233 → 1.6275   +0.0043  [−0.0054, +0.0141]   0.9507     no drift detected
+  同一次采集内 run1 与 run2 的一致率（旧 / 新）：v4-flash 0.9689 / 0.9598；3.5-flash 0.9920 / 0.9920；v4.1-flash 0.9877 / 0.9711；
+  3.8-flash 0.9548 / 0.9534（旗舰只有 1 run）。gemini-3.8-flash 的配对数少 9 条，是 2026-09 那次有 9 条 parse 失败。
+  按规则六个都不是 DRIFT。其中 deepseek-v4.1-flash 和 claude-opus-5 的区间不含 0，但 |delta3| 在 0.05 以下：
+  这两个 judge 相对 2026-09 有 +0.03 和 +0.02 的可测出的上移，凡是把它们的新 Δ 与 2026-09 的 Δ 相比的表述同时给出 delta3。
+
+## 稳健性并列报告（登记在先，结果无论如何都报）
+- 剔除 truncated 的对；product23 另剔除 title_only 的对（即上面 P1 的读数 (c)）。
+- treccovid 的 robust 折叠。
+- product23（等额分配）按可选池等级占比加权的 Δ：Δ_pool = Σ_g w_g ·（E[judge | human=g] − g），w_g 取建对报告里的可选池占比。
+- 各人工等级上的条件偏差 E[judge | human=g] − g（描述性，不设预测）。
+- product23 按 passage 类型分层的描述性报告（不设预测）：title-only 与有正文两层，每个 judge 各报对数、人工均分、L3 均分、Δ 及其区间
+  （Step A，与 Δ 同类的量）；两层各自的 E[judge | human=g] − g 表在开箱后报（Step C；它按人工等级条件化，不放在盲态步骤里）。
+  上面两条的 Δ_pool 和条件偏差同样在开箱后（Step C）计算，不放在盲态步骤里：它们按人工等级条件化。
+
+## 披露承诺
+- product23 的 186 个已判 query 全部是合成的（GPT-4 生成与商品标题截取），没有真实用户 query。
+- product23 的 passage 取自精简版语料（title + description）。同一 revision 的完整版语料里，描述段落是逐字符加空格的，不能原样使用。
+  样本里只有 title 的 596 个商品（625 对）在完整版里没有一个含描述段落，所以"只有 title"不是精简版丢了描述造成的；
+  但完整版里它们大多有少量其他文字（按文件开头的记录看是类目路径和要点列表，没有逐个核对）：625 对里 16 对没有任何正文，
+  339 对有 1–19 词，270 对有 20 词以上，中位数 18 词。judge 在这些对上只看到 title。
+  已判商品中 107 个不在精简版里（完整版里也没有；它们的 109 行 qrels 全是 0 级）、51 个 title 与正文都为空，
+  连同它们的 qrels 行一起剔除（首次建对：剔除的行里 99.8% 是 0 级）。
+- 截断比例（1024 词）：treccovid 4 对（0.2%；旗舰子样本 1 对），product23 21 对（0.9%；旗舰子样本 6 对；按人工等级 0/1/2/3 = 6 / 10 / 3 / 2）；
+  首次建对在 512 词下的比例和改动原因见"取数口径"。
+- treccovid 的三到四级映射是分析选择；评审员能看到的内容不限于 abstract，judge 只看到 title + abstract。
+- 两个数据集的抽样分配不同（treccovid 按比例，product23 等额），原因见"取数口径"。
+- deepseek-v4-flash 的 provider 是 Baidu（round 1 是 WandB，已披露）。采集前实测的限流情况：2026-11-30 的三次 provider 审计
+  （03:51–03:59 UTC）都返回 HTTP 429；漂移检查的 3,732 次调用里，06:05–13:05 UTC 的七小时只完成 282 条（每小时 1–60 条），
+  随后 13:10–13:20 UTC 的十分钟完成 3,247 条；首轮有 203 条失败（148 条 HTTP 502、10 条无错误信息、45 条 429 累计等待超过 30 分钟），
+  续采 22 秒收齐，最终 3,732 / 3,732 条，provider 全部是 Baidu。本轮它有 127,170 次调用，单独一路采集、按键续采；
+  provider 不换（换了会使它与 2026-09 的数据不可比）。带它参加的决定在任何新 family 分数出现之前作出；
+  正式采集中的限流情况和对采集时长的影响如实报告。
+- 两个数据集的结果无论是否支持"方向由数据集决定"，都进论文；不做事后剔除。
+- 异常改写按 CLAUDE.md"异常改写处理规则"处理：主表保留，稳健性表并列，影响判定时标注判定敏感。
+
+## Step A 之后登记的条目（格式预告；数值在盲态预检后填入，登记后再开箱）
+- P3[<judge>|<family>]：κ(L1)、κ(L5)（主终点）与 κ(L2)、κ(L4)（次终点）相对 κ(L3) 的方向，按 §2 规则由 Δ 与 D(ℓ) 得出；
+  格式同 round 2 的逐模型登记块（preflight 输出的粘贴块），treccovid 多一行"尺度"。
+- P4[<judge>|<family>]：若该 judge 在此 family 的 Δ 与它在 DL21 的 Δ 异号，则每个两边都有方向预测的档位上，
+  κ(ℓ)−κ(L3) 的符号与 DL21 相反；同号则相同。token：翻转 / 不翻转 / 不适用。
+- P5[<family>]：gemini-3.8-flash 的语气幅度 max_ℓ |D(ℓ)| 在六个 judge 中最小；它的 |Δ| 不是最小。token：是 / 否，各一项。
+- P6[<family>]：同厂两代（v4-flash 与 v4.1-flash；3.5-flash 与 3.8-flash）的 |Δ| 排序。token：新 < 旧 / 新 > 旧 / no call（差 < 0.02）。
+- P7[<judge>|<family>]：校正。(a) 用 100 与 200 个 query 不相交的标注对在本 family 内选出的 dial/map，使留出对上的 |Δ| 变小；
+  (b) 冻结的 msmarco 规则（C4-b）只在 Δ 与 msmarco 同号的 family 上使 |Δ| 变小。token：降 / 升 / 平（|变化| < 0.02）。
