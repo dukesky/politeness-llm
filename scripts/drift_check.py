@@ -183,9 +183,9 @@ def compare(args) -> None:
     new = load_raw(drift_dir / "raw")
     if new.empty:
         sys.exit(f"ERROR: no records under {drift_dir / 'raw'}.")
+    in_slice = np.array([k in slice_keys for k in zip(new.qid, new.docid)], dtype=bool)
     stray = new[(new.dataset != DATASET) | ~new.prompt_id.isin(PROMPTS)
-                | ~new.model_id.isin(JUDGES)
-                | [k not in slice_keys for k in zip(new.qid, new.docid)]]
+                | ~new.model_id.isin(JUDGES) | ~in_slice]
     if len(stray):
         sys.exit(f"ERROR: {len(stray)} records in {drift_dir} are outside the "
                  f"registered drift design (dataset/prompt/judge/pair).")

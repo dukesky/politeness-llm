@@ -21,6 +21,11 @@ For treccovid the judge score is folded to the three-level human scale
 the pairs file has title-only passages (product23), also prints the same rule
 on the with-text subset (``title_only`` = false in inputs/pairs_<dataset>.jsonl)
 as a sensitivity reading.  ``with_text`` prints only that reading.
+
+Missing judges: before any reading, the L3 coverage of every judge is printed
+(records collected / records in its design: its pairs x L3_a/b/c x its runs).
+A judge below 95% is recorded as missing for the family: it is not counted in
+N and its partial data enter no reading.
 """
 
 import argparse
@@ -47,6 +52,8 @@ B = 10000
 SEED = 20261129
 LEGACY_MIN = 0.01          # |Δ| < 0.01 -> no sign (PREDICTIONS.md §2 note)
 MIN_JUDGES = 4             # fewer judges with data -> P1 not adjudicated
+L3_PROMPTS = ("L3_a", "L3_b", "L3_c")
+MIN_COVERAGE = 0.95        # L3 coverage below this -> the judge is missing
 
 RULE = """P1 adjudication rule (registered before collection; printed verbatim)
   Δ_j   = mean score of judge j at L3 (L3_a/b/c, all runs, parse_ok records)
@@ -61,6 +68,11 @@ RULE = """P1 adjudication rule (registered before collection; printed verbatim)
             (with N judges: at least N−1 share one sign, none has the other).
   MISS    : at least one '+' and at least one '−'.
   NO CALL : anything else (no opposite signs, two or more judges '0').
+  Missing judge: a judge whose L3 coverage in the family is below 95%
+  (records collected / records in its design: its pairs x L3_a/b/c x its
+  runs; a parse failure is a collected record) is recorded as missing for
+  that family and disclosed.  It is not counted in N and its partial data
+  enter no reading.
   N < 4 judges with data: P1 is not adjudicated for that family.
   Sensitivity readings (reported, not adjudicated): the legacy point rule
   (sign of Δ_j, '0' when |Δ_j| < 0.01); for treccovid, the robust fold; for
@@ -149,10 +161,33 @@ def shared_sign(signs: list):
     return determined.pop() if len(determined) == 1 else None
 
 
-def flagship_models() -> set:
+def l3_coverage(df: pd.DataFrame, design_pairs: set, n_runs: int) -> dict:
+    """L3 coverage of one judge on one family.
+
+    ``df``: that judge's rows (any level) with columns prompt_id, qid, docid,
+    run.  ``design_pairs``: the (qid, docid) string pairs the judge is meant
+    to score.  A record counts once per (prompt_id, qid, docid, run), only
+    for L3_a/b/c, a design pair and run <= n_runs; parse_ok is not looked at
+    (a parse failure was collected).
+    """
+    expected = len(design_pairs) * len(L3_PROMPTS) * n_runs
+    d = df[df.prompt_id.isin(L3_PROMPTS) & (df.run.astype(int) <= n_runs)]
+    keys = {(p, str(q), str(c), int(r))
+            for p, q, c, r in zip(d.prompt_id, d.qid, d.docid, d.run)
+            if (str(q), str(c)) in design_pairs}
+    cov = len(keys) / expected if expected else float("nan")
+    # integer comparison: exactly 95% is not missing, whatever the rounding
+    return {"collected": len(keys), "expected": expected, "coverage": cov,
+            "missing": len(keys) * 100 < round(MIN_COVERAGE * 100) * expected or expected == 0}
+
+
+def judge_design() -> dict:
+    """model_id -> (is_flagship, n_runs) for the registered judges."""
     import yaml
     cfg = yaml.safe_load(open("config/models.yaml"))
-    return {m["model_id"] for m in cfg["models"] if m.get("tier") == "flagship"}
+    default = cfg["defaults"]["n_runs"]
+    return {m["model_id"]: (m.get("tier") == "flagship", int(m.get("n_runs", default)))
+            for m in cfg["models"] if m["model_id"] in JUDGES}
 
 
 def run(args) -> None:
@@ -167,18 +202,24 @@ def run(args) -> None:
 
     with open(data_dir / "inputs" / f"pairs_{ds}_flagship40.jsonl") as f:
         frozen = {(str(p["qid"]), str(p["docid"])) for p in map(json.loads, f)}
-    flag = flagship_models()
-    keep = [(m not in flag) or ((q, d) in frozen)
+    title_only = load_title_only(data_dir / "inputs" / f"pairs_{ds}.jsonl")
+    n_title_only = sum(title_only.values())
+    design = judge_design()
+    flag = {j for j, (is_flagship, _) in design.items() if is_flagship}
+    keep = [(m not in flag) or ((str(q), str(d)) in frozen)
             for m, q, d in zip(df.model_id, df.qid, df.docid)]
     df = df[keep]
+
+    coverage = {j: l3_coverage(df[df.model_id == j], frozen if j in flag else set(title_only),
+                               design[j][1]) for j in JUDGES}
+    missing = [j for j in JUDGES if coverage[j]["missing"]]
+    df = df[~df.model_id.isin(missing)]
 
     qrels = load_qrels([ds])
     df["human"] = [qrels.get((ds, str(q), str(d))) for q, d in zip(df.qid, df.docid)]
     n_unmatched = int(df.human.isna().sum())
     df = df.dropna(subset=["human"])
 
-    title_only = load_title_only(data_dir / "inputs" / f"pairs_{ds}.jsonl")
-    n_title_only = sum(title_only.values())
     if args.subset == "all":
         subsets = ["all"] + (["with_text"] if n_title_only else [])
     else:
@@ -191,6 +232,18 @@ def run(args) -> None:
     print(f"rows without a human grade (dropped): {n_unmatched}")
     print(f"pairs file: {len(title_only)} pairs, {n_title_only} title-only, "
           f"{len(title_only) - n_title_only} with text")
+    print(f"L3 coverage (records collected / records in the design; below "
+          f"{MIN_COVERAGE:.0%} -> missing):")
+    for j in JUDGES:
+        c = coverage[j]
+        print(f"  {j:<30} {c['collected']:>6} / {c['expected']:<6} {c['coverage']:>7.1%}  "
+              + ("MISSING" if c["missing"] else "ok"))
+    for j in missing:
+        c = coverage[j]
+        print(f"DISCLOSURE: {j} is MISSING for {ds} (L3 coverage {c['coverage']:.1%} < "
+              f"{MIN_COVERAGE:.0%}; {c['collected']} of {c['expected']} records). "
+              f"It is not counted in N and its partial data enter no reading.")
+    print(f"judges counted (N): {len(JUDGES) - len(missing)} of {len(JUDGES)}")
     print("=" * 78)
     verdicts, shared = {}, {}
     for subset in subsets:
@@ -207,8 +260,11 @@ def run(args) -> None:
             signs, legacy = [], []
             for j in JUDGES:
                 dj = d[d.model_id == j]
+                if j in missing:
+                    print(f"{j:<30} (missing: L3 coverage {coverage[j]['coverage']:.1%})")
+                    continue
                 if dj.empty:
-                    print(f"{j:<30} (no data)")
+                    print(f"{j:<30} (no data in this reading)")
                     continue
                 r = judge_delta(dj)
                 signs.append(ci_sign(r))
@@ -224,7 +280,8 @@ def run(args) -> None:
     if args.subset == "all":
         main_v = verdicts[("all", folds[0])][0]
         others = {x for pair in verdicts.values() for x in pair} - {main_v}
-        print(f"\nP1[{ds}] = {main_v}" + ("   判定敏感 (a sensitivity reading differs)" if others else ""))
+        print(f"\nP1[{ds}] = {main_v}" + ("   判定敏感 (a sensitivity reading differs)" if others else "")
+              + (f"   [missing: {', '.join(missing)}]" if missing else ""))
         if len({x for x in shared.values() if x}) > 1:
             print("方向随读数而变: shared sign (CI rule) by reading: "
                   + "; ".join(f"{sub}/{fold or 'no fold'} {x or 'none'}" for (sub, fold), x in shared.items()))
@@ -292,6 +349,40 @@ def selftest() -> None:
           "the subset Δ is recomputed on the subset's own pairs and human mean")
     check(set(ROUND3) == {"treccovid", "product23"} and set(JUDGE_FOLD) == {"treccovid"},
           "round-3 datasets and folds are the registered ones")
+
+    # L3 coverage and the missing-judge threshold
+    pairs = {(str(q), f"d{d_}") for q in range(10) for d_ in range(10)}      # 100 pairs
+    full = pd.DataFrame([(p, q, c, r) for p in ("L1_a",) + L3_PROMPTS for q, c in sorted(pairs)
+                         for r in (1, 2)], columns="prompt_id qid docid run".split())
+    c = l3_coverage(full, pairs, 2)
+    check(c["expected"] == 600 and c["collected"] == 600 and c["coverage"] == 1.0 and not c["missing"],
+          "coverage: 100 pairs x L3_a/b/c x 2 runs = 600 expected; other levels are not counted")
+    l3_rows = full[full.prompt_id.isin(L3_PROMPTS)]
+    other = full[~full.prompt_id.isin(L3_PROMPTS)]
+    c95 = l3_coverage(pd.concat([other, l3_rows.iloc[:570]]), pairs, 2)
+    check(c95["collected"] == 570 and c95["coverage"] == 0.95 and not c95["missing"],
+          "coverage of exactly 95% is not missing (the rule is 'below 95%')")
+    c94 = l3_coverage(pd.concat([other, l3_rows.iloc[:569]]), pairs, 2)
+    check(c94["collected"] == 569 and c94["missing"], "569 of 600 (94.8%) -> missing")
+    check(l3_coverage(pd.concat([l3_rows, l3_rows]), pairs, 2)["collected"] == 600,
+          "a duplicated key is counted once")
+    stray = pd.DataFrame([("L3_a", "99", "zz", 1), ("L3_a", "0", "d0", 3)],
+                         columns="prompt_id qid docid run".split())
+    check(l3_coverage(pd.concat([l3_rows.iloc[:300], stray]), pairs, 2)["collected"] == 300,
+          "records outside the design (another pair, a run above n_runs) are not counted")
+    check(l3_coverage(l3_rows[l3_rows.run == 1], pairs, 1)["coverage"] == 1.0
+          and l3_coverage(l3_rows[l3_rows.run == 1], pairs, 2)["coverage"] == 0.5,
+          "the design uses the judge's own number of runs (flagship 1, cheap 2)")
+    check(l3_coverage(full.iloc[0:0], pairs, 2)["missing"]
+          and l3_coverage(full.iloc[0:0], pairs, 2)["collected"] == 0,
+          "a judge with no record is missing")
+    six = ["+", "+", "+", "+", "+", "−"]
+    check(verdict(six) == "MISS" and verdict(six[:5]) == "HIT",
+          "a missing judge is not counted: N=6 with one opposite sign is MISS, the other five alone are HIT")
+    check(verdict(["+", "+", "+", "+", "0"]) == "HIT" and verdict(["+", "+", "+", "0", "0"]) == "NO CALL",
+          "N=5: at least four share a sign and none has the other -> HIT; two undetermined -> NO CALL")
+    check(verdict(["+", "+", "+"]) == "NOT ADJUDICATED",
+          "three missing judges leave N=3: not adjudicated")
     print("SELFTEST OK")
 
 
