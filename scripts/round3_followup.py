@@ -307,7 +307,8 @@ def crossfit_family(P, Pf, candidates, base) -> dict:
     return out
 
 
-def section_K1(frames: dict) -> None:
+def section_K1(frames: dict) -> list:
+    rows_out = []
     print("\n" + "=" * 100)
     print("[K1] in-family correction, two-fold query-disjoint cross-fit (fit on one half of the queries,")
     print("     evaluate on the other, swap, average): the convention of batch4_correction.crossfit.")
@@ -330,6 +331,9 @@ def section_K1(frames: dict) -> None:
                 for k in ("kappa_L3", "dkappa_dial", "dkappa_remap", "dkappa_combined",
                           "abs_delta_L3", "abs_delta_ev_combined"):
                     assert abs(ref[k] - c[k]) < 1e-12, (j, k)
+            rows_out.append({"collection": ds, "judge": j, **{k: v for k, v in c.items() if k != "halves"},
+                             "dial_levels": [int(h["dial_level"]) for h in c["halves"]],
+                             "maps_L3": ["".join(map(str, h["map_L3"])) for h in c["halves"]]})
             desc = "; ".join(f"L{h['dial_level']} {''.join(map(str, h['map_L3']))} "
                              f"{''.join(map(str, h['map_combined']))}" for h in c["halves"])
             print(f"    {j:<30} {c['kappa_L3']:>7.4f} {c['dkappa_dial']:>+8.4f} {c['dkappa_remap']:>+8.4f} "
@@ -337,6 +341,7 @@ def section_K1(frames: dict) -> None:
                   f"{c['abs_delta_ev_remap']:>7.4f} {c['abs_delta_ev_combined']:>7.4f}   {desc}")
         if r3.fold_tuple(ds) is None:
             print("    [check] equal to batch4_correction.crossfit for every judge")
+    return rows_out
 
 
 class HeldOutKappa:
@@ -568,6 +573,9 @@ def main():
     ap.add_argument("--data-dir", default=os.environ.get("DATA_DIR"))
     ap.add_argument("--qrels-file", action="append", default=[], metavar="DATASET=PATH")
     ap.add_argument("--draws", type=int, default=r3.B_DRAWS)
+    ap.add_argument("--k1-all", action="store_true", help="[K1] on every collection given, not only the Round 3 ones")
+    ap.add_argument("--all-judges", action="store_true", help="every judge with rows (default: the six Round 3 judges)")
+    ap.add_argument("--json", default=None, help="write the [K1] rows to this JSON file")
     args = ap.parse_args()
     if args.selftest:
         selftest()
@@ -584,12 +592,21 @@ def main():
         df = load_rows(ds, data_dir, qrels_files)
         if df is not None:
             frames[ds] = df
+    global JUDGES
+    if args.all_judges:
+        present = set().union(*(set(df.model_id.unique()) for df in frames.values()))
+        JUDGES = tuple([j for j in JUDGES if j in present] + sorted(present - set(JUDGES)))
+        print("judges:", ", ".join(JUDGES))
     six = {ds: df[df.model_id.isin(JUDGES)] for ds, df in frames.items()}
     new = {ds: df for ds, df in six.items() if ds in ROUND3}
     if "S" in args.sections:
         section_S(six)
     if "K1" in args.sections:
-        section_K1(new)
+        k1 = section_K1(six if args.k1_all else new)
+        if args.json:
+            with open(args.json, "w", encoding="utf-8") as f:
+                json.dump({"git": b4.git_hash(), "K1": k1}, f, indent=1, default=float)
+            print(f"[json] {args.json}")
     if "K2" in args.sections:
         section_K2(new, args.draws)
     if "G" in args.sections:
