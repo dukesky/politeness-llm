@@ -914,6 +914,7 @@ def selftest() -> None:
 
 
 def main():
+    global JUDGES
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--dataset", nargs="+", default=["dl21", "dl22", "antique", "treccovid", "product23"],
@@ -922,6 +923,8 @@ def main():
                     choices=["C", "D", "D2", "K", "N", "B", "W"])
     ap.add_argument("--draws", type=int, default=500, help="draws per cell in [D2]")
     ap.add_argument("--json", default=None, help="also write the section results to this JSON file")
+    ap.add_argument("--all-judges", action="store_true",
+                    help="every judge with rows in the collections (default: the six Round 3 judges)")
     ap.add_argument("--data-dir", default=os.environ.get("DATA_DIR"))
     ap.add_argument("--qrels-file", action="append", default=[], metavar="DATASET=PATH")
     args = ap.parse_args()
@@ -937,7 +940,7 @@ def main():
     print(f"ROUND-3 STRUCTURE  git {b4.git_hash()}  datasets {args.dataset}  sections {args.sections}")
     frames = {}
     for ds in args.dataset:
-        df = fu.load_rows(ds, data_dir, qrels_files, models=JUDGES)
+        df = fu.load_rows(ds, data_dir, qrels_files, models=None if args.all_judges else JUDGES)
         if df is None:
             continue
         if ds == "product23":
@@ -946,6 +949,11 @@ def main():
                 flag = {(str(p["qid"]), str(p["docid"])): bool(p["title_only"]) for p in map(json.loads, f)}
             df["title_only"] = [flag[k] for k in zip(df.qid.astype(str), df.docid.astype(str))]
         frames[ds] = df
+    if args.all_judges:
+        # judge selection only: the six registered judges first, then the others by name
+        present = set().union(*(set(df.model_id.unique()) for df in frames.values()))
+        JUDGES = tuple([j for j in JUDGES if j in present] + sorted(present - set(JUDGES)))
+        print("judges:", ", ".join(JUDGES))
     res = {"git": b4.git_hash(), "datasets": list(frames), "sections": args.sections}
     if "C" in args.sections:
         res["C"] = section_C(frames)
