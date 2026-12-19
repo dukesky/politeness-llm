@@ -115,6 +115,7 @@ def load_rows(ds: str, data_dir: Path, qrels_files: dict, models=None):
             "run", "score", "parse_ok"]
     df = pd.read_parquet(data_dir / "derived" / "judgments.parquet", columns=cols,
                          filters=[("dataset", "==", ds)])
+    df = df[df.politeness_level.astype(int).between(1, 5)]      # the fifteen tone variants only
     if models is not None:
         df = df[df.model_id.isin(models)]
     if df.empty:

@@ -12,7 +12,8 @@ Subcommands (one per step; the order is fixed):
                       src.collect (resume by key); before every chunk the cost recorded so far
                       (usage.cost of the control records) plus the estimate of the chunk is
                       compared with the cap, and the run stops before the cap is crossed
-    stepa   0 calls   blind readings after `python -m src.parse`: means, drift against L3,
+    stepa   0 calls   blind readings after `python -m src.parse --data-dir $DATA_DIR/round4_control`:
+                      means, drift against L3,
                       parse rates, and the predictions to register (sign-rule calls and the
                       kappa change the threshold-shift model implies).  No kappa of a control
                       condition is computed.
@@ -24,6 +25,7 @@ Usage:
     python scripts/round4_control.py plan  --data-dir $DATA_DIR
     python scripts/round4_control.py drive --data-dir $DATA_DIR --judges deepseek-v4.1-flash,gemini-3.5-flash
     python scripts/round4_control.py drive --data-dir $DATA_DIR --judges deepseek/deepseek-v4-flash
+    python -m src.parse --data-dir $DATA_DIR/round4_control
     python scripts/round4_control.py stepa --data-dir $DATA_DIR
     python scripts/round4_control.py stepc --data-dir $DATA_DIR
 """
@@ -63,6 +65,9 @@ CAP_DEFAULT = 38.0
 TIE = 0.005
 D_MIN = 0.02
 STEP_B_HEADING = "# Round 4 对照条件 Step B 登记"
+# The control records live in their own subtree of the data directory (raw/ and derived/ of
+# their own), so derived/judgments.parquet and every earlier script see exactly what they saw.
+SUBDIR = "round4_control"
 
 
 def slug(s: str) -> str:
@@ -100,7 +105,7 @@ def control_records(data_dir: Path) -> dict:
     ids = {v["prompt_id"] for v in variants()}
     out: dict = {}
     for judge, _ in PLAN:
-        d = data_dir / "raw" / slug(judge)
+        d = data_dir / SUBDIR / "raw" / slug(judge)
         if not d.exists():
             continue
         for fp in sorted(d.glob("*__run*.jsonl")):
@@ -167,7 +172,7 @@ def cmd_drive(args) -> None:
         print(head + f"  collecting {left} (about {est:.2f} USD)", flush=True)
         cmd = [sys.executable, "-m", "src.collect", "--prompts-file", CONTROL_FILE,
                "--pairs", str(data_dir / "inputs" / f"pairs_{c['dataset']}.jsonl"),
-               "--data-dir", str(data_dir), "--models", c["judge"], "--prompts", c["prompt_id"]]
+               "--data-dir", str(data_dir / SUBDIR), "--models", c["judge"], "--prompts", c["prompt_id"]]
         if args.dry_run:
             cmd.append("--dry-run")
         r = subprocess.run(cmd, cwd=REPO)
@@ -197,10 +202,14 @@ def load(data_dir: Path, qrels_files: dict) -> dict:
             q, source = fu.human_grades(ds, data_dir, qrels_files)
             if q is None:
                 sys.exit(f"ERROR: no human grades for {ds}: {source}")
-            df = pd.read_parquet(data_dir / "derived" / "judgments.parquet",
-                                 columns=["model_id", "prompt_id", "politeness_level", "dataset", "qid", "docid",
-                                          "run", "score", "parse_ok"],
-                                 filters=[("dataset", "==", ds), ("model_id", "==", judge)])
+            cols = ["model_id", "prompt_id", "politeness_level", "dataset", "qid", "docid", "run", "score", "parse_ok"]
+            flt = [("dataset", "==", ds), ("model_id", "==", judge)]
+            df = pd.read_parquet(data_dir / "derived" / "judgments.parquet", columns=cols, filters=flt)
+            df = df[df.politeness_level.astype(int).between(1, 5)]
+            ctrl = data_dir / SUBDIR / "derived" / "judgments.parquet"
+            if ctrl.exists():
+                extra = pd.read_parquet(ctrl, columns=cols, filters=flt)
+                df = pd.concat([df, extra[extra.politeness_level.astype(int).isin(list(CONDITIONS))]], ignore_index=True)
             with open(data_dir / "inputs" / f"pairs_{ds}.jsonl", encoding="utf-8") as f:
                 main = {(str(p["qid"]), str(p["docid"])) for p in map(json.loads, f)}
             keys = list(zip(df.qid.astype(str), df.docid.astype(str)))
@@ -366,7 +375,7 @@ def selftest() -> None:
               "plan: twelve wrappers x two runs x five judge-collection blocks")
         check(len(chunks(d, ["deepseek/deepseek-v4-flash"])) == 24 and len(chunks(d, ["deepseek-v4.1-flash"])) == 24,
               "the judge filter does not confuse deepseek-v4-flash with deepseek-v4.1-flash")
-        raw = d / "raw" / slug("google/gemini-3.5-flash")
+        raw = d / SUBDIR / "raw" / slug("google/gemini-3.5-flash")
         raw.mkdir(parents=True)
         (raw / "NF_a__run1.jsonl").write_text("\n".join(json.dumps({"dataset": "dl21", "usage": {"cost": 0.5}}) for _ in range(3)) + "\n")
         (raw / "L3_a__run1.jsonl").write_text(json.dumps({"dataset": "dl21", "usage": {"cost": 99.0}}) + "\n")
