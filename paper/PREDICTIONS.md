@@ -2674,3 +2674,50 @@ treccovid 的人工等级取自 inputs/pairs_treccovid.jsonl 的 rel 字段（�
     2 级 −0.33 到 −0.67，3 级 −0.42 到 −0.61。treccovid（primary）：0 级 +0.03 到 +0.08，1 级 −0.57 到 −0.81，2 级 −1.14 到 −1.46。
   - product23 的 Δ_pool（按可选池的等级占比加权）：六个 judge 都为正，+0.17 到 +0.29。等额样本上的 Δ（−0.14 到 +0.05）符号不一致，
     是因为低等级的偏高与高等级的偏低在等额样本里大致抵消。
+
+---
+
+# Round 4 预登记 — 非语气对照条件（中性填充 / 去粗鲁的简短祈使 / 明确从严与从宽指令）
+
+登记日期：2026-12-19。本登记在任何对照条件的 API 调用之前提交；不依据任何对照条件的分数。
+代码版本：git 97e5a1c（config/prompts_control.yaml、src/collect.py 的 --prompts-file、scripts/round4_control.py）。
+
+## 为什么做
+
+十五个语气变体里，语气与两样东西混在一起：L5 的包装有 58–60 词，其余四档是 14–31 词；L1 的包装带 "and nothing else"、"No commentary" 这类祈使句。
+这一轮用四种不属于语气阶梯的条件把它们分开，并加一个参照：一条直接的严厉度指令能把分数移动多少。
+
+## 条件与文件
+
+- 文件：config/prompts_control.yaml（sha256 e1a3d73049c7bfe442f4ffedbaf24b58db9900cae2552ddec758d3b26d213b47）。
+  rubric 块与 config/prompts.yaml 逐字节相同（rubric 的 sha256 e3c22a724b16f7269a7c79bcd378bfa4dd33f60c49286ae2443e17f698cada2f）；config/prompts.yaml 未改动，十五个语气变体一个字不变。
+- 十二个新 prompt_id，每个条件三个改写（a/b/c）。politeness_level 一列在这里只是条件代码：
+  - NF（6）：中性填充。L3 的包装原样保留，后面加不含语气、不含严厉度指令的说明性句子，总长 59 / 60 / 59 词（L5 是 60 / 58 / 58）。
+  - TI（7）：简短祈使。L1 的句式去掉粗鲁成分（"Do not give explanations."、"and nothing else"），16 / 19 / 16 词（L1 是 19 / 24 / 19）。
+  - SL（8）：L3 的包装加一句"拿不准时取较低一级"。
+  - SH（9）：同上，取较高一级；与 SL 只差一个词。
+- judge 与数据集：deepseek/deepseek-v4.1-flash 和 deepseek/deepseek-v4-flash 在 dl21 与 antique 上；google/gemini-3.5-flash 在 dl21 上。共五个 judge×数据集。每个改写 2 次。
+- pair 文件沿用已有的：inputs/pairs_dl21.jsonl（sha256 04dff398d0a2ea82379b2c96af88bc96bad88eba37fb730bacd645fa87687fc9，1,551 对）、
+  inputs/pairs_antique.jsonl（sha256 0b88a2bdad45a5592fe154b07c16173914a96e6e2595e3083658d5c4fc354e9d，1,985 对）。
+- 调用 206,952 次，按已记录单价估计 23 美元；驱动脚本按 usage.cost 累计，在 38 美元之前停。deepseek-v4-flash 的 provider 仍是 Baidu，不回退。
+
+## 采集前写下的预测
+
+各 judge×数据集已有的语气漂移（供对照）：D(L1) / D(L5) = v4.1-flash dl21 −0.154 / −0.023，antique −0.050 / +0.018；gemini-3.5-flash dl21 −0.084 / −0.009；
+v4-flash dl21 −0.197 / −0.151，antique −0.010 / −0.073。D 的定义与以前相同：该条件的均分减 L3 的均分。
+
+- **C1（NF，长度）**：五个 judge×数据集上 |D(NF)| < 0.02。
+- **C2（TI，祈使）**：在 |D(L1)| ≥ 0.02 的四个 judge×数据集上，D(TI) 与 D(L1) 同号且 |D(TI)| ≤ 0.5·|D(L1)|，即粗鲁成分带来一半以上的漂移。
+- **C3（SL / SH，指令）**：五个 judge×数据集上 D(SL) < 0、D(SH) > 0。κ 的方向按原来的符号规则：dl21（Δ > 0）上 SL 使 κ 上升、SH 使 κ 下降；antique（Δ < 0）上相反。
+  |D| < 0.02 不出手，|Δκ| < 0.005 记 tie。
+- **C4（阈值平移模型）**：分两步。采集完先出不含 κ 的读数（Step A），再登记模型对每个条件的蕴含 Δκ（Step B），然后才算对照条件的 κ（Step C）。
+  事先写下的标准：非 tie 的格里蕴含值与观测值同号；|观测 − 蕴含| 的中位数不超过 0.01。
+
+## 结果怎么读（事先说明）
+
+- 若 NF 在某个 judge×数据集上的漂移与 D(L5) 同号且 |D(NF)| ≥ 0.02，则该处 L5 的漂移按 D(NF) / D(L5)（不超过 1）的比例归于长度。
+  若 |D(L5)| ≥ 0.02 的三个 judge×数据集（v4.1-flash dl21、v4-flash dl21、v4-flash antique）里有两个以上的 NF 漂移达到 L5 漂移的一半，
+  论文的主语从"语气"放宽为"包装文字"，L5 的结论相应改写；L1–L4 等长，不受这一条影响。
+- 若 TI 的漂移达到 L1 的一半以上，L1 的结论改写为"简短的祈使包装"，粗鲁不再是主语。
+- 若 SL / SH 的漂移远大于任何语气档，论文如实写明：直接指令是比语气更强的控制，语气只是能移动阈值的输入之一。
+- 没有预测、只报告：有序模型里各条件的阈值项与区分度项；中性对各条件的 pair 分数秩相关。
