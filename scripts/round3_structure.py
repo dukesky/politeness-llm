@@ -248,7 +248,7 @@ def counterfactual(d: pd.DataFrame, top: int, fold=None) -> list:
         env = [kappa_cm(cm3 @ t) - k3 for t in (t_boundary(m3, D[l], b) for b in range(top))
                if t is not None]
         out.append({"judge": d.model_id.iloc[0], "level": l, "delta": delta, "D": D[l],
-                    "obs": kobs[l] - kobs[3], "m2": mv[0] - ref[0], "m3": mv[1] - ref[1],
+                    "k3": kobs[3], "obs": kobs[l] - kobs[3], "m2": mv[0] - ref[0], "m3": mv[1] - ref[1],
                     "m1": kappa_cm(cm3 @ tu) - k3,
                     "m1_shift": float(((m3 @ tu) * grades).sum() - (m3 * grades).sum()),
                     "lo": min(env) if env else float("nan"),
@@ -367,14 +367,14 @@ def dial_crossfit(d: pd.DataFrame, ds: str, top: int, fold) -> dict:
     return {k: (float(np.mean(v)) if k != "levels" else v) for k, v in out.items()}
 
 
-def section_D(frames: dict) -> None:
+def section_D(frames: dict) -> list:
     print("\n" + "=" * 110)
     print("[D] choosing the dial level, two-fold query-disjoint cross-fit; realised κ change on the held-out half.")
     print("    offset rule: argmin |Δ + D(l)|.  shift rule: the level with the largest κ change implied by M3 on")
     print(f"    the fit half, used only when that change is at least {TIE}; otherwise the neutral level (abstain).")
     print("    oracle: the best level of the held-out half itself.  levels: offset / shift / oracle per half.")
     print("=" * 110)
-    rows = []
+    rows, out = [], []
     for ds, df in frames.items():
         for fold in fu.folds_of(ds):
             x = fu.refold(df, ds, fold)
@@ -388,6 +388,8 @@ def section_D(frames: dict) -> None:
                     continue
                 r = dial_crossfit(d, ds, top, r3.fold_tuple(ds, fold or "primary"))
                 rows.append((name, j, r))
+                out.append({"collection": name, "judge": j, **{k: v for k, v in r.items() if k != "levels"},
+                            "levels": [list(map(int, t)) for t in r["levels"]]})
                 lv = "; ".join(f"L{a} / L{b} / L{c}" for a, b, c in r["levels"])
                 print(f"    {short(j):<22} {r['k3']:>7.4f} {r['offset']:>+12.4f} {r['shift']:>+11.4f} {r['implied']:>+8.4f} "
                       f"{r['oracle']:>+8.4f}   {lv}")
@@ -399,6 +401,7 @@ def section_D(frames: dict) -> None:
             v = np.array([r[rule] for r in sel])
             print(f"    {label:<22} {rule:<7} mean {v.mean():+.4f}  helps {int((v > TIE).sum())}  "
                   f"hurts {int((v < -TIE).sum())}  of {len(v)}   min {v.min():+.4f}  max {v.max():+.4f}")
+    return out
 
 
 class DialSampler:
@@ -475,7 +478,8 @@ class DialSampler:
         return {l: k[l] - k[3] for l in LEVELS}
 
 
-def section_D2(frames: dict, draws: int, sizes=(100, 200)) -> None:
+def section_D2(frames: dict, draws: int, sizes=(100, 200)) -> list:
+    out = []
     print("\n" + "=" * 110)
     print(f"[D2] choosing the dial level from n labeled pairs ({draws} draws per cell, pairs drawn query by query).")
     print("     Labeled: the L3 judgments of the n pairs.  The transitions of the shift rule come from the judge's")
@@ -509,6 +513,12 @@ def section_D2(frames: dict, draws: int, sizes=(100, 200)) -> None:
                         res["use_shift"].append(ch["shift"] != 3)
                     r = {k: np.asarray(v, dtype=float) for k, v in res.items()}
                     rows.append((name, j, n, r))
+                    out.append({"collection": name, "judge": j, "n": n,
+                                **{f"{k}_mean": float(r[k].mean()) for k in ("offset", "shift", "oracle")},
+                                **{f"{k}_hurt": float((r[k] < -TIE).mean()) for k in ("offset", "shift")},
+                                **{f"{k}_help": float((r[k] > TIE).mean()) for k in ("offset", "shift")},
+                                "use_offset": float(r["use_offset"].mean()),
+                                "use_shift": float(r["use_shift"].mean())})
                     print(f"    {short(j):<22} {n:>4}   {r['offset'].mean():>+12.4f} {r['use_offset'].mean():>5.2f} "
                           f"{(r['offset'] < -TIE).mean():>9.2f} {(r['offset'] > TIE).mean():>9.2f}   "
                           f"{r['shift'].mean():>+12.4f} {r['use_shift'].mean():>5.2f} "
@@ -523,6 +533,7 @@ def section_D2(frames: dict, draws: int, sizes=(100, 200)) -> None:
                 v = np.array([r[rule].mean() for r in sel])
                 line += f"  {rule}: mean {v.mean():+.4f} helps {int((v > TIE).sum())} hurts {int((v < -TIE).sum())} of {len(v)}"
             print(line)
+    return out
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -586,7 +597,11 @@ def decompose(ta: dict, tb: dict, seed: int, same_queries: bool = False) -> dict
             "total_ci": ci(mixb + biasb)}
 
 
+K_ROWS: list = []
+
+
 def print_kitagawa(label_a: str, label_b: str, rows: list) -> None:
+    K_ROWS.extend({"a": label_a, "b": label_b, "judge": j, **r} for j, r in rows)
     print(f"\n  {label_a} − {label_b}")
     print(f"    {'judge':<22} {'Δ_A':>8} {'Δ_B':>8} {'A−B':>8} {'[95%]':>20}   {'mix part':>9} {'[95%]':>20}   "
           f"{'bias part':>9} {'[95%]':>20}   {'b_A on mix_B':>12} {'b_B on mix_A':>12}")
@@ -668,7 +683,8 @@ def noise_fit(cm3: np.ndarray) -> dict:
             "rmse1": float(np.sqrt((ph * (b_obs - b1) ** 2).sum()))}
 
 
-def section_N(frames: dict) -> None:
+def section_N(frames: dict) -> list:
+    out = []
     print("\n" + "=" * 110)
     print("[N] noise control at L3.  N0: judge = human grade + N(0, σ²) rounded to the scale, σ set so that κ")
     print("    equals the judge's (no shift: any conditional bias comes from the bounded scale alone).")
@@ -689,9 +705,12 @@ def section_N(frames: dict) -> None:
                 if d.empty:
                     continue
                 r = noise_fit(cm_of(d[d.politeness_level == 3], top))
+                out.append({"collection": fu.tag(ds, fold), "judge": j,
+                            **{k: (v.tolist() if isinstance(v, np.ndarray) else float(v)) for k, v in r.items()}})
                 print(f"    {short(j):<22} {r['kappa']:>6.3f} {r['delta']:>+7.3f}  {f(r['b_obs']):<24} {r['sigma0']:>5.2f} "
                       f"{r['delta0']:>+7.3f} {f(r['b0']):<24} {r['rmse0']:>6.3f}  {r['mu1']:>+6.2f} {r['sigma1']:>5.2f} "
                       f"{f(r['b1']):<24} {r['rmse1']:>6.3f}  {f(r['b_obs'] - r['b1'])}")
+    return out
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -902,6 +921,7 @@ def main():
     ap.add_argument("--sections", nargs="+", default=["C", "D", "K", "N", "B", "W"],
                     choices=["C", "D", "D2", "K", "N", "B", "W"])
     ap.add_argument("--draws", type=int, default=500, help="draws per cell in [D2]")
+    ap.add_argument("--json", default=None, help="also write the section results to this JSON file")
     ap.add_argument("--data-dir", default=os.environ.get("DATA_DIR"))
     ap.add_argument("--qrels-file", action="append", default=[], metavar="DATASET=PATH")
     args = ap.parse_args()
@@ -926,16 +946,24 @@ def main():
                 flag = {(str(p["qid"]), str(p["docid"])): bool(p["title_only"]) for p in map(json.loads, f)}
             df["title_only"] = [flag[k] for k in zip(df.qid.astype(str), df.docid.astype(str))]
         frames[ds] = df
+    res = {"git": b4.git_hash(), "datasets": list(frames), "sections": args.sections}
     if "C" in args.sections:
-        section_C(frames)
+        res["C"] = section_C(frames)
     if "D" in args.sections:
-        section_D(frames)
+        res["D"] = section_D(frames)
     if "D2" in args.sections:
-        section_D2(frames, args.draws)
+        res["D2"] = section_D2(frames, args.draws)
+        res["draws"] = args.draws
     if "K" in args.sections:
         section_K(frames)
+        res["K"] = K_ROWS
     if "N" in args.sections:
-        section_N(frames)
+        res["N"] = section_N(frames)
+    if args.json:
+        import json
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(res, f, indent=1, default=float)
+        print(f"\n[json] {args.json}")
     if "B" in args.sections:
         section_B(frames)
     if "W" in args.sections:
