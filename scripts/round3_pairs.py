@@ -31,7 +31,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import rankdata, spearmanr
+from scipy.optimize import minimize
+from scipy.stats import norm, rankdata, spearmanr
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -47,6 +48,8 @@ LEVELS = (1, 2, 3, 4, 5)
 TIE = 0.005
 D_MIN = 0.02            # a drift below this is not "sizeable" (the registration's abstention band)
 BOOT = 500
+BOOT_O = 200          # ordering difference
+BOOT_M = 100          # ordered model
 SEED = 20261220
 
 
@@ -207,10 +210,14 @@ class FastCell:
     def _fold(self, cm_raw):
         return st.fold_columns(cm_raw, self.fold)
 
-    def evaluate(self, w: np.ndarray) -> dict:
+    def evaluate(self, w: np.ndarray, pick=None) -> dict:
+        """``pick``: optional {level: variant indices} (paraphrases resampled with replacement);
+        it selects the paraphrases behind the observed kappa and the target distributions of a
+        level, the neutral label pool stays whole."""
+        by = self.by_level if pick is None else pick
         tot = np.tensordot(w, self.cm, axes=(0, 0))                        # variant x K x K
         kv = np.array([st.kappa_cm(tot[i]) for i in range(tot.shape[0])])
-        k = {l: float(np.mean(kv[self.by_level[l]])) for l in LEVELS}
+        k = {l: float(np.mean(kv[by[l]])) for l in LEVELS}
         obs = {l: k[l] - k[3] for l in (1, 2, 4, 5)}
         raww = np.tensordot(w, self.raw, axes=(0, 0))                      # variant x 4
         hists = {s: np.tensordot(g, w, axes=(1, 0)) for s, g in self.groups.items()}   # group x K
@@ -238,7 +245,7 @@ class FastCell:
 
         def moved(level):
             blind, ordered = [], []
-            for i in self.by_level[level]:
+            for i in by[level]:
                 t = st.transition(m3r, raww[i] / raww[i].sum())
                 blind.append(st.kappa_cm(self._fold(cm3r @ t)))
                 ordered.append(st.kappa_cm(self._fold(latent_moved(t))))
@@ -249,8 +256,7 @@ class FastCell:
         m3 = cm3.sum(axis=0) / cm3.sum()
         k3 = st.kappa_cm(cm3)
         grades = np.arange(self.top + 1)
-        mean = {l: float((tot[self.by_level[l]].sum(axis=(0, 1)) * grades).sum()
-                         / tot[self.by_level[l]].sum()) for l in LEVELS}
+        mean = {l: float((tot[by[l]].sum(axis=(0, 1)) * grades).sum() / tot[by[l]].sum()) for l in LEVELS}
         out = {}
         for l in (1, 2, 4, 5):
             mv = moved(l)
@@ -261,6 +267,88 @@ class FastCell:
 
 def share(obs: np.ndarray, imp: np.ndarray) -> float:
     return float(1 - ((obs - imp) ** 2).sum() / (obs ** 2).sum())
+
+
+def bc_interval(point: float, draws: np.ndarray) -> tuple:
+    """Bias-corrected percentile interval (the share is biased downward under resampling:
+    noise adds to the squared error, so the plain percentile interval sits below the estimate)."""
+    p0 = np.clip((draws < point).mean(), 1e-4, 1 - 1e-4)
+    z0 = norm.ppf(p0)
+    lo, hi = norm.cdf(2 * z0 + norm.ppf(0.025)), norm.cdf(2 * z0 + norm.ppf(0.975))
+    return float(np.percentile(draws, 100 * lo)), float(np.percentile(draws, 100 * hi))
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# [M] ordered model: does a tone level move the thresholds or change the discrimination?
+# ═══════════════════════════════════════════════════════════════════════════
+
+class OrderedCell:
+    """Cumulative-probit model of the raw score on the human grade, fitted to the count table
+        P(score <= k | grade g, level l) = Phi(tau_k + delta_l - (1 + gamma_l) * eta_g),
+    eta_0 = 0, delta_3 = gamma_3 = 0.  delta_l > 0: level l is stricter (every threshold moves up);
+    gamma_l: relative change of the judge's discrimination between human grades at level l."""
+
+    def __init__(self, ok: pd.DataFrame, top: int):
+        self.top = top
+        self.qids = pd.Index(ok.qid.astype(str).unique())
+        q = self.qids.get_indexer(ok.qid.astype(str))
+        self.nq = np.zeros((len(self.qids), 6, top + 1, 4))
+        np.add.at(self.nq, (q, ok.politeness_level.to_numpy(dtype=int), ok.human.to_numpy(dtype=int),
+                            ok.score_raw.to_numpy(dtype=int)), 1.0)
+        self.used = [k for k in range(3) if self.nq[..., : k + 1].sum() > 0 and self.nq[..., k + 1:].sum() > 0]
+
+    def _unpack(self, x, shift, slope):
+        top = self.top
+        tau = np.cumsum(np.concatenate([[x[0]], np.exp(x[1:3])]))
+        eta = np.concatenate([[0.0], x[3:3 + top]])
+        i = 3 + top
+        delta = np.zeros(6)
+        gamma = np.zeros(6)
+        if shift:
+            delta[[1, 2, 4, 5]] = x[i:i + 4]
+            i += 4
+        if slope:
+            gamma[[1, 2, 4, 5]] = x[i:i + 4]
+        return tau, eta, delta, gamma
+
+    def nll(self, x, n, shift, slope):
+        tau, eta, delta, gamma = self._unpack(x, shift, slope)
+        lin = tau[None, None, :] + delta[:, None, None] - (1 + gamma)[:, None, None] * eta[None, :, None]
+        c = np.concatenate([np.zeros(lin.shape[:2] + (1,)), norm.cdf(lin), np.ones(lin.shape[:2] + (1,))], axis=2)
+        pr = np.clip(np.diff(c, axis=2), 1e-12, None)
+        return -float((n * np.log(pr)).sum())
+
+    def fit(self, n, shift, slope, x0=None):
+        k = 3 + self.top + 4 * shift + 4 * slope
+        if x0 is None:
+            x0 = np.concatenate([[0.0, 0.0, 0.0], np.arange(1, self.top + 1) * 0.8, np.zeros(k - 3 - self.top)])
+        r = minimize(self.nll, x0, args=(n, shift, slope), method="BFGS", options={"gtol": 1e-5})
+        return r.x, float(r.fun)
+
+    def analyse(self, boot_w=None) -> dict:
+        n = self.nq.sum(axis=0)
+        x0, d0 = self.fit(n, False, False)
+        xs, ds = self.fit(n, True, False, np.concatenate([x0, np.zeros(4)]))
+        xg, dg = self.fit(n, False, True, np.concatenate([x0, np.zeros(4)]))
+        xb, db = self.fit(n, True, True, np.concatenate([xs, np.zeros(4)]))
+        _, _, delta, gamma = self._unpack(xb, True, True)
+        out = {"dev_tone": 2 * (d0 - db), "share_shift": (d0 - ds) / (d0 - db), "share_slope": (d0 - dg) / (d0 - db),
+               "delta": {l: float(delta[l]) for l in (1, 2, 4, 5)},
+               "gamma": {l: float(gamma[l]) for l in (1, 2, 4, 5)}}
+        if boot_w is not None:
+            dl, gl = [], []
+            for w in boot_w:
+                nb = np.tensordot(w, self.nq, axes=(0, 0))
+                x, _ = self.fit(nb, True, True, xb)
+                _, _, d_, g_ = self._unpack(x, True, True)
+                dl.append(d_[[1, 2, 4, 5]])
+                gl.append(g_[[1, 2, 4, 5]])
+            dl, gl = np.array(dl), np.array(gl)
+            out["delta_ci"] = {l: [float(np.percentile(dl[:, i], 2.5)), float(np.percentile(dl[:, i], 97.5))]
+                               for i, l in enumerate((1, 2, 4, 5))}
+            out["gamma_ci"] = {l: [float(np.percentile(gl[:, i], 2.5)), float(np.percentile(gl[:, i], 97.5))]
+                               for i, l in enumerate((1, 2, 4, 5))}
+        return out
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -297,6 +385,37 @@ def report(frames: dict, boot: int) -> dict:
     al = res["O"]
     print(f"    all          within {np.mean([r['within_all'] for r in al]):.3f}  cross {np.mean([r['cross_mean'] for r in al]):.3f}  "
           f"largest shortfall of cross against within {min(r['cross_mean'] - r['within_all'] for r in al):+.3f}")
+    rng_o = np.random.default_rng(SEED + 1)
+    diffs = np.zeros(BOOT_O)
+    for ds in frames:
+        keys = [k for k in oks if k[0] == ds]
+        mats = {}
+        for k in keys:
+            ok = oks[k][1]
+            m = ok.groupby(["pair", "prompt_id"]).score_raw.mean().unstack("prompt_id")
+            pq = ok.drop_duplicates("pair").set_index("pair").qid.astype(str).reindex(m.index)
+            lvl = ok.drop_duplicates("prompt_id").set_index("prompt_id").politeness_level.astype(int)
+            mats[k] = (m, pq.to_numpy(), lvl)
+        union = sorted(set().union(*(set(v[1]) for v in mats.values())))
+        for b in range(BOOT_O):
+            draw = pd.Series(rng_o.integers(0, len(union), len(union))).map(lambda i: union[i]).value_counts()
+            for k in keys:
+                m, pq, lvl = mats[k]
+                reps = pd.Series(pq).map(draw).fillna(0).to_numpy(dtype=int)
+                c = m.iloc[np.repeat(np.arange(len(m)), reps)].corr(method="spearman")
+                cols = list(m.columns)
+                wi, cr = [], []
+                for i, a in enumerate(cols):
+                    for bb in cols[i + 1:]:
+                        if lvl[a] == lvl[bb]:
+                            wi.append(c.loc[a, bb])
+                        elif 3 in (lvl[a], lvl[bb]):
+                            cr.append(c.loc[a, bb])
+                diffs[b] += (np.mean(cr) - np.mean(wi)) / len(oks)
+    pt = float(np.mean([r["cross_mean"] - r["within_all"] for r in al]))
+    res["O_diff"] = {"point": pt, "lo": float(np.percentile(diffs, 2.5)), "hi": float(np.percentile(diffs, 97.5))}
+    print(f"    cross − within, mean over judges and collections: {pt:+.4f}  "
+          f"95% query-bootstrap interval [{res['O_diff']['lo']:+.4f}, {res['O_diff']['hi']:+.4f}]  (B = {BOOT_O})")
 
     print("\n" + "=" * 110)
     print(f"[P] which pairs move, levels with |drift| ≥ {D_MIN} on the raw scale.  Per pair: observed change of the")
@@ -348,27 +467,64 @@ def report(frames: dict, boot: int) -> dict:
     cells = {k: FastCell(ok, int(d.human.max()), r3.fold_tuple(k[0])) for k, (d, ok) in oks.items()}
     point = {k: c.evaluate(np.ones(len(c.qids))) for k, c in cells.items()}
     draws = {k: [] for k in cells}
+    joint = {k: [] for k in cells}           # queries and paraphrases resampled together
+    judge_pick = {}                          # per collection and replicate: judges resampled
+    weights = {}
     for ds in frames:
         keys = [k for k in cells if k[0] == ds]
         union = sorted(set().union(*(set(cells[k].qids) for k in keys)))
         idx = {k: pd.Index(union).get_indexer(cells[k].qids) for k in keys}
+        weights[ds] = (union, [])
+        judge_pick[ds] = []
         for _ in range(boot):
             w = rng.multinomial(len(union), np.full(len(union), 1.0 / len(union))).astype(float)
+            weights[ds][1].append(w)
+            pos = {l: rng.integers(0, 3, 3) for l in LEVELS}
+            judge_pick[ds].append([keys[i] for i in rng.integers(0, len(keys), len(keys))])
             for k in keys:
                 draws[k].append(cells[k].evaluate(w[idx[k]]))
+                by = cells[k].by_level
+                pick = {l: [by[l][i % len(by[l])] for i in pos[l]] for l in LEVELS}
+                joint[k].append(cells[k].evaluate(w[idx[k]], pick))
 
     def arr(keys, field, b=None):
         src = (lambda k: point[k]) if b is None else (lambda k: draws[k][b])
         return np.array([src(k)[l][field] for k in keys for l in (1, 2, 4, 5)])
 
+    def jarr(dsets, field, b):
+        ks = [k for ds in dsets for k in judge_pick[ds][b]]
+        return np.array([joint[k][b][l][field] for k in ks for l in (1, 2, 4, 5)])
+
     def line(label, keys):
         out = {"cells": 4 * len(keys)}
         txt = f"    {label:<26} cells {4 * len(keys):>3}"
+        dsets = list(dict.fromkeys(k[0] for k in keys))
         for m, name in (("m3", "threshold"), ("m2", "grade-blind"), ("m1", "mean only")):
             pt = share(arr(keys, "obs"), arr(keys, m))
             bs = np.array([share(arr(keys, "obs", b), arr(keys, m, b)) for b in range(boot)])
-            out[m] = {"share": pt, "lo": float(np.percentile(bs, 2.5)), "hi": float(np.percentile(bs, 97.5))}
+            js = np.array([share(jarr(dsets, "obs", b), jarr(dsets, m, b)) for b in range(boot)])
+            bc = bc_interval(pt, bs)
+            out[m] = {"share": pt, "lo": float(np.percentile(bs, 2.5)), "hi": float(np.percentile(bs, 97.5)),
+                      "boot_mean": float(bs.mean()), "bc_lo": bc[0], "bc_hi": bc[1],
+                      "joint_lo": float(np.percentile(js, 2.5)), "joint_hi": float(np.percentile(js, 97.5)),
+                      "joint_mean": float(js.mean())}
             txt += f"   {name} {pt:+.2f} [{out[m]['lo']:+.2f}, {out[m]['hi']:+.2f}]"
+        j32 = np.array([share(jarr(dsets, "obs", b), jarr(dsets, "m3", b)) - share(jarr(dsets, "obs", b), jarr(dsets, "m2", b))
+                        for b in range(boot)])
+        out["joint_m3_minus_m2"] = [float(np.percentile(j32, 2.5)), float(np.percentile(j32, 97.5))]
+        obs_, m3_ = arr(keys, "obs"), arr(keys, "m3")
+        out["slope_m3"] = float((m3_ * obs_).sum() / (m3_ * m3_).sum())
+        out["mae_m3"] = float(np.abs(obs_ - m3_).mean())
+        out["mae_m2"] = float(np.abs(obs_ - arr(keys, "m2")).mean())
+        se2 = sum(4 * r["se_diff"] ** 2 for r in res["F"] if (r["collection"], r["judge"]) in keys)
+        out["ceiling"] = float(1 - se2 / (obs_ ** 2).sum())
+        extra.append(f"    {label:<26} threshold: bootstrap mean {out['m3']['boot_mean']:+.2f}, bias-corrected "
+                     f"[{out['m3']['bc_lo']:+.2f}, {out['m3']['bc_hi']:+.2f}]; queries+paraphrases+judges "
+                     f"[{out['m3']['joint_lo']:+.2f}, {out['m3']['joint_hi']:+.2f}], grade-blind "
+                     f"[{out['m2']['joint_lo']:+.2f}, {out['m2']['joint_hi']:+.2f}], threshold − blind "
+                     f"[{out['joint_m3_minus_m2'][0]:+.2f}, {out['joint_m3_minus_m2'][1]:+.2f}]; "
+                     f"slope {out['slope_m3']:.2f}, MAE {out['mae_m3']:.4f} (blind {out['mae_m2']:.4f}); "
+                     f"paraphrase-noise ceiling {out['ceiling']:.2f}")
         d31 = np.array([share(arr(keys, "obs", b), arr(keys, "m3", b)) - share(arr(keys, "obs", b), arr(keys, "m1", b))
                         for b in range(boot)])
         d32 = np.array([share(arr(keys, "obs", b), arr(keys, "m3", b)) - share(arr(keys, "obs", b), arr(keys, "m2", b))
@@ -380,12 +536,25 @@ def report(frames: dict, boot: int) -> dict:
         print(txt)
         return out
 
+    extra: list = []
     for ds in frames:
         res["Q"][ds] = line(ds, [k for k in cells if k[0] == ds])
     if len(frames) > 1:
         res["Q"]["all"] = line("all collections", list(cells))
         if "treccovid" in frames:
             res["Q"]["all_but_treccovid"] = line("all but treccovid", [k for k in cells if k[0] != "treccovid"])
+    print("    further readings (bias: resampling adds noise to the squared error, so the plain percentile interval")
+    print("    sits below the estimate; ceiling: 1 − Σ s.e.² / Σ obs², the share a perfect model could reach given")
+    print("    the spread of κ over the three paraphrases of a level)")
+    for t in extra:
+        print(t)
+    pj = {}
+    for j in JUDGES:
+        ks = [k for k in cells if k[1] == j]
+        if ks:
+            pj[j] = {m: share(arr(ks, "obs"), arr(ks, m)) for m in ("m3", "m2", "m1")}
+    res["Q"]["per_judge"] = pj
+    print("    per judge, threshold / grade-blind: " + "; ".join(f"{short(j)} {v['m3']:.2f} / {v['m2']:.2f}" for j, v in pj.items()))
     ci, n_ex = [], 0
     for k in cells:
         for l in (1, 2, 4, 5):
@@ -400,6 +569,43 @@ def report(frames: dict, boot: int) -> dict:
     big = [c for c in ci if abs(c["obs"]) >= 0.02]
     print(f"    observed Δκ: {n_ex} of {len(ci)} cells have a 95% interval that excludes 0; "
           f"{sum(c['excludes_zero'] for c in big)} of the {len(big)} cells with |Δκ| ≥ 0.02")
+
+    print("\n" + "=" * 110)
+    print("[M] ordered (cumulative-probit) model of the raw score on the human grade, per judge and collection:")
+    print("    P(score ≤ k | grade g, level l) = Φ(τ_k + δ_l − (1 + γ_l)·η_g).  δ_l: common move of the thresholds")
+    print("    at level l (positive = stricter); γ_l: relative change of the discrimination between grades.")
+    print("    shift share / slope share: the part of the deviance explained by the level terms together that the")
+    print(f"    four δ alone / the four γ alone explain.  Intervals: query bootstrap, B = {BOOT_M}.")
+    print("=" * 110)
+    print(f"    {'collection':<12} {'judge':<22} {'tone dev.':>9} {'shift':>6} {'slope':>6}   "
+          + " ".join(f"{'δ L%d' % l:>7}" for l in (1, 2, 4, 5)) + "   " + " ".join(f"{'γ L%d' % l:>7}" for l in (1, 2, 4, 5))
+          + "   δ / γ intervals excluding 0")
+    res["M"] = []
+    for (ds, j), (d, ok) in oks.items():
+        oc = OrderedCell(ok, int(d.human.max()))
+        union, ws = weights[ds]
+        ix = pd.Index(union).get_indexer(oc.qids)
+        m = oc.analyse([w[ix] for w in ws[:BOOT_M]])
+        nd = sum(1 for l in (1, 2, 4, 5) if m["delta_ci"][l][0] > 0 or m["delta_ci"][l][1] < 0)
+        ng = sum(1 for l in (1, 2, 4, 5) if m["gamma_ci"][l][0] > 0 or m["gamma_ci"][l][1] < 0)
+        res["M"].append({"collection": ds, "judge": j, "dev_tone": m["dev_tone"], "share_shift": m["share_shift"],
+                         "share_slope": m["share_slope"], "n_delta": nd, "n_gamma": ng,
+                         "delta": {str(l): v for l, v in m["delta"].items()},
+                         "gamma": {str(l): v for l, v in m["gamma"].items()},
+                         "delta_ci": {str(l): v for l, v in m["delta_ci"].items()},
+                         "gamma_ci": {str(l): v for l, v in m["gamma_ci"].items()}})
+        print(f"    {ds:<12} {short(j):<22} {m['dev_tone']:>9.0f} {m['share_shift']:>6.2f} {m['share_slope']:>6.2f}   "
+              + " ".join(f"{m['delta'][l]:>+7.3f}" for l in (1, 2, 4, 5)) + "   "
+              + " ".join(f"{m['gamma'][l]:>+7.3f}" for l in (1, 2, 4, 5)) + f"   {nd} / {ng}")
+    M = res["M"]
+    tot = sum(r["dev_tone"] for r in M)
+    print(f"    {len(M)} judge-collection fits: shift share median {np.median([r['share_shift'] for r in M]):.2f}, "
+          f"deviance-weighted {sum(r['share_shift'] * r['dev_tone'] for r in M) / tot:.2f}; slope share median "
+          f"{np.median([r['share_slope'] for r in M]):.2f}, deviance-weighted {sum(r['share_slope'] * r['dev_tone'] for r in M) / tot:.2f}")
+    print(f"    level terms whose interval excludes 0: δ {sum(r['n_delta'] for r in M)} of {4 * len(M)}, "
+          f"γ {sum(r['n_gamma'] for r in M)} of {4 * len(M)}; median |γ| "
+          f"{np.median([abs(v) for r in M for v in r['gamma'].values()]):.3f}, largest "
+          f"{max(abs(v) for r in M for v in r['gamma'].values()):.3f}")
     return res
 
 
@@ -453,6 +659,14 @@ def selftest() -> None:
     ev2 = cell.evaluate(w)
     check(all(abs(ev2[l][m] - ref2[l][m]) < 1e-9 for l in (1, 2, 4, 5) for m in ("obs", "m3", "m2", "m1")),
           "bootstrap weights: the fast cell equals the row-level computation on the resampled queries")
+    oc = OrderedCell(ok, 3)
+    m = oc.analyse()
+    check(m["share_shift"] > 0.9 and m["delta"][1] > 0.2 and abs(m["delta"][2]) < 0.05,
+          "ordered model: a threshold-shifted synthetic judge is explained by the shift terms")
+    check(max(abs(v) for v in m["gamma"].values()) < 0.1, "ordered model: no change of discrimination is found")
+    pts = np.array([0.5, 0.6, 0.7])
+    lo, hi = bc_interval(0.7, np.array([0.4, 0.5, 0.55, 0.6, 0.65, 0.68, 0.69, 0.7, 0.72, 0.6] * 20))
+    check(hi >= 0.69, "bias-corrected interval moves up when the draws sit below the estimate")
     print(f"selftest: {n_ok} checks passed")
 
 
