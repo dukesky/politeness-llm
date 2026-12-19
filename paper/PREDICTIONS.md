@@ -2319,3 +2319,335 @@ N < 4 不判定。N 以"judge 与网格"一节写定的集合为准，缺失的 
 - P6[<family>]：同厂两代（v4-flash 与 v4.1-flash；3.5-flash 与 3.8-flash）的 |Δ| 排序。token：新 < 旧 / 新 > 旧 / no call（差 < 0.02）。
 - P7[<judge>|<family>]：校正。(a) 用 100 与 200 个 query 不相交的标注对在本 family 内选出的 dial/map，使留出对上的 |Δ| 变小；
   (b) 冻结的 msmarco 规则（C4-b）只在 Δ 与 msmarco 同号的 family 上使 |Δ| 变小。token：降 / 升 / 平（|变化| < 0.02）。
+
+# Round 3 Step B 登记 — TREC-COVID / TREC 2023 Product Search 的 Step A 读数与开箱前预测
+登记时间：以本段的 commit 时间为准。Step A 运行于 2026-12-19 05:34 UTC；采集与 Step A 的代码版本都是 git 85ab46f。
+盲态声明：blind。本段写于任何含 κ 的脚本在两个新数据集上运行之前。写本段时看过的只有 Step A 的输出（均分、Δ、D(ℓ)）
+和 judge 侧的统计（条数、parse、finish_reason、时间戳、各改写与各折叠下的均分、冻结校正规则作用后的均分）。
+Step A 输出：round3_logs/r3k_stepA.txt（sha256 567661cb73a2a6bfb9b9ad9fc62bd15d87b1834c84ddc908a6365b80bfd4593f）。
+gemini-3.8-flash 是 reasoning-native，沿用此前口径单列。
+
+## 采集
+- 通过各模型 API（OpenRouter）采集。最早的记录在 2026-12-17 03:09 UTC（登记 85ab46f 于 03:03 UTC push），2026-12-19 05:29 UTC 收齐。
+- 共 559,260 条，与设计一致，按键无重复；L3 覆盖率 12 格都是 100%，六个 judge 全部参加（N = 6）；每个 judge 的 provider 与登记一致。
+- parse 失败 67 条（0.012%），其中 47 条在 claude-opus-5 | product23 的 L4_a（见"需说明之处"第 4 条）。
+- gemini-3.8-flash | product23 分两段采集：L1、L2 采于 12-18，L3–L5 采于 12-19，相隔约 23 小时。其余 11 格都在 12-18 03:00 UTC 前收齐。
+- deepseek-v4-flash（Baidu）的限流：treccovid 的 60,000 条在约 11 小时的 429 等待之后，于 12-17 14:55–16:27 UTC 收齐；没有缺失。
+
+## P1 判定（登记于 85ab46f，采集前；scripts/round3_sign.py 的原样输出）
+
+treccovid：
+
+    rows without a human grade (dropped): 0
+    pairs file: 2000 pairs, 0 title-only, 2000 with text
+    L3 coverage (records collected / records in the design; below 95% -> missing):
+      deepseek/deepseek-v4-flash      12000 / 12000   100.0%  ok
+      google/gemini-3.5-flash         12000 / 12000   100.0%  ok
+      deepseek/deepseek-v4.1-flash    12000 / 12000   100.0%  ok
+      google/gemini-3.8-flash         12000 / 12000   100.0%  ok
+      anthropic/claude-opus-5          2400 / 2400    100.0%  ok
+      openai/gpt-5.6-sol               2400 / 2400    100.0%  ok
+    judges counted (N): 6 of 6
+    ==============================================================================
+
+    [ADJUDICATED] all pairs; fold primary 0,1,2,3 -> 0,0,1,2
+    judge                           pairs    q  L3 mean   human        Δ               95% CI  sign  legacy
+    deepseek/deepseek-v4-flash       2000   50   0.3201  0.6325  -0.3124 [ -0.3719,  -0.2556]     −       −
+    google/gemini-3.5-flash          2000   50   0.2441  0.6325  -0.3884 [ -0.4622,  -0.3178]     −       −
+    deepseek/deepseek-v4.1-flash     2000   50   0.2522  0.6325  -0.3802 [ -0.4440,  -0.3211]     −       −
+    google/gemini-3.8-flash          2000   50   0.1774  0.6325  -0.4551 [ -0.5267,  -0.3873]     −       −
+    anthropic/claude-opus-5           800   50   0.2529  0.6275  -0.3746 [ -0.4479,  -0.3046]     −       −
+    openai/gpt-5.6-sol                800   50   0.2642  0.6275  -0.3633 [ -0.4392,  -0.2925]     −       −
+      signs (CI rule): − − − − − −  ->  HIT
+      signs (legacy point rule, sensitivity): − − − − − −  ->  HIT
+
+    [sensitivity] all pairs; fold robust 0,1,2,3 -> 0,1,1,2
+    judge                           pairs    q  L3 mean   human        Δ               95% CI  sign  legacy
+    deepseek/deepseek-v4-flash       2000   50   0.7458  0.6325  +0.1133 [ +0.0493,  +0.1761]     +       +
+    google/gemini-3.5-flash          2000   50   0.6610  0.6325  +0.0285 [ -0.0333,  +0.0887]     0       +
+    deepseek/deepseek-v4.1-flash     2000   50   0.7037  0.6325  +0.0712 [ +0.0079,  +0.1329]     +       +
+    google/gemini-3.8-flash          2000   50   0.7558  0.6325  +0.1233 [ +0.0551,  +0.1877]     +       +
+    anthropic/claude-opus-5           800   50   0.5671  0.6275  -0.0604 [ -0.1300,  +0.0092]     0       −
+    openai/gpt-5.6-sol                800   50   0.8233  0.6275  +0.1958 [ +0.1146,  +0.2754]     +       +
+      signs (CI rule): + 0 + + 0 +  ->  NO CALL
+      signs (legacy point rule, sensitivity): + + + + − +  ->  MISS
+
+    P1[treccovid] = HIT   判定敏感 (a sensitivity reading differs)
+    方向随读数而变: shared sign (CI rule) by reading: all/primary −; all/robust +
+
+product23：
+
+    rows without a human grade (dropped): 0
+    pairs file: 2239 pairs, 625 title-only, 1614 with text
+    L3 coverage (records collected / records in the design; below 95% -> missing):
+      deepseek/deepseek-v4-flash      13434 / 13434   100.0%  ok
+      google/gemini-3.5-flash         13434 / 13434   100.0%  ok
+      deepseek/deepseek-v4.1-flash    13434 / 13434   100.0%  ok
+      google/gemini-3.8-flash         13434 / 13434   100.0%  ok
+      anthropic/claude-opus-5          2658 / 2658    100.0%  ok
+      openai/gpt-5.6-sol               2658 / 2658    100.0%  ok
+    judges counted (N): 6 of 6
+    ==============================================================================
+
+    [ADJUDICATED] all pairs; no fold (0-3)
+    judge                           pairs    q  L3 mean   human        Δ               95% CI  sign  legacy
+    deepseek/deepseek-v4-flash       2239  186   1.2310  1.2197  +0.0112 [ -0.0398,  +0.0616]     0       +
+    google/gemini-3.5-flash          2239  186   1.1226  1.2197  -0.0971 [ -0.1482,  -0.0454]     −       −
+    deepseek/deepseek-v4.1-flash     2239  186   1.1509  1.2197  -0.0688 [ -0.1221,  -0.0148]     −       −
+    google/gemini-3.8-flash          2239  186   1.0837  1.2197  -0.1361 [ -0.1838,  -0.0878]     −       −
+    anthropic/claude-opus-5           886  186   1.2555  1.2009  +0.0546 [ +0.0007,  +0.1098]     +       +
+    openai/gpt-5.6-sol                886  186   1.1151  1.2009  -0.0858 [ -0.1454,  -0.0245]     −       −
+      signs (CI rule): 0 − − − + −  ->  MISS
+      signs (legacy point rule, sensitivity): + − − − + −  ->  MISS
+
+    [sensitivity] with-text subset (title_only = false); no fold (0-3)
+    judge                           pairs    q  L3 mean   human        Δ               95% CI  sign  legacy
+    deepseek/deepseek-v4-flash       1614  184   1.4652  1.4684  -0.0032 [ -0.0642,  +0.0586]     0       0
+    google/gemini-3.5-flash          1614  184   1.3260  1.4684  -0.1424 [ -0.2027,  -0.0797]     −       −
+    deepseek/deepseek-v4.1-flash     1614  184   1.3541  1.4684  -0.1143 [ -0.1778,  -0.0515]     −       −
+    google/gemini-3.8-flash          1614  184   1.2687  1.4684  -0.1997 [ -0.2569,  -0.1406]     −       −
+    anthropic/claude-opus-5           619  181   1.4728  1.4620  +0.0108 [ -0.0525,  +0.0743]     0       +
+    openai/gpt-5.6-sol                619  181   1.3500  1.4620  -0.1120 [ -0.1840,  -0.0377]     −       −
+      signs (CI rule): 0 − − − 0 −  ->  NO CALL
+      signs (legacy point rule, sensitivity): 0 − − − + −  ->  MISS
+
+    P1[product23] = MISS   判定敏感 (a sensitivity reading differs)
+
+"新 family，采集前登记"一栏：2 项，treccovid HIT，product23 MISS。
+
+## 与预期不一致或需说明之处
+1. product23 上六个 judge 的方向不一致（P1 MISS）。claude-opus-5 偏宽（Δ = +0.0546，区间 [+0.0007, +0.1098]），四个偏严，
+   deepseek-v4-flash 未定。这里的 |Δ| 都不超过 0.14，远小于 treccovid（0.31–0.46）和 DL21（0.38–0.59）。"有正文"子集上为 NO CALL。
+2. treccovid 的符号取决于折叠口径。primary 折叠（主口径）下六个 judge 全部偏严，P1 为 HIT；robust 折叠下四个偏宽、两个未定。
+   两种折叠只差原始分 1 归到哪一级，而 L3 档原始分 1 占各 judge 全部分数的 31%–58%。
+3. product23 的 L2_c 在六个 judge 上都低于同档另外两个改写（均分低 0.03–0.16）。按"异常改写处理规则"：主表保留，稳健性表并列报告
+   剔除 L2_c 后的 L2。剔除后三个 judge 的 L2 档位会变：deepseek-v4-flash no call → ↓，deepseek-v4.1-flash no call → ↑，
+   claude-opus-5 ↑ → no call。登记的预测以粘贴块为准。
+4. claude-opus-5 在 L4_a 上有一部分输出写满 200 token 的上限：product23 上 47 条解析失败（L4_a 有效 839 / 886），treccovid 上 4 条。
+   同样主表保留、稳健性表并列。它在 product23 的 L4 是 no call，剔除 L4_a 后仍是 no call。
+5. P3 的 24 个主终点里 14 个是 no call（58%），超过 §4 的 50%，本轮 P3 单独成栏报告。有方向的 15 项里，
+   treccovid 的 5 项全部是 ↓，product23 的 10 项全部是 ↑。
+6. deepseek-v4-flash | product23 的两项（L5 ↑、L4 ↑）依赖 Δ = +0.0112 的符号，它的区间跨 0。
+
+## P3 逐 judge 方向预测：treccovid（preflight 的粘贴块原样，只填了盲态一行；judge 分数按 primary 折叠）
+
+### deepseek/deepseek-v4-flash — 2026-12-19 — git hash 85ab46f
+- 数据集: treccovid
+- 尺度: judge 分数折叠 primary（0,1,2,3 → 0,0,1,2），人工 0–2；Δ、D、κ 均在折叠尺度上；原始 0–3 尺度 D(L1)=-0.1306, D(L2)=-0.0593, D(L4)=-0.0525, D(L5)=-0.1115
+- 盲态: blind
+- Δ = -0.3124（模型 L3 均分 0.3201 − qrels 均分 0.6325）
+- D(L1)=-0.0270, D(L2)=-0.0194, D(L4)=-0.0333, D(L5)=-0.0438
+- 预测：
+  - κ(L1) vs κ(L3): ↓  (model偏严, 该档漂严 → 远离人类工作点)
+  - κ(L5) vs κ(L3): ↓  (model偏严, 该档漂严 → 远离人类工作点)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): ↓  (model偏严, 该档漂严 → 远离人类工作点)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### google/gemini-3.5-flash — 2026-12-19 — git hash 85ab46f
+- 数据集: treccovid
+- 尺度: judge 分数折叠 primary（0,1,2,3 → 0,0,1,2），人工 0–2；Δ、D、κ 均在折叠尺度上；原始 0–3 尺度 D(L1)=-0.0694, D(L2)=-0.0108, D(L4)=-0.0105, D(L5)=-0.0311
+- 盲态: blind
+- Δ = -0.3884（模型 L3 均分 0.2441 − qrels 均分 0.6325）
+- D(L1)=-0.0376, D(L2)=-0.0078, D(L4)=+0.0128, D(L5)=+0.0074
+- 预测：
+  - κ(L1) vs κ(L3): ↓  (model偏严, 该档漂严 → 远离人类工作点)
+  - κ(L5) vs κ(L3): no call  (|D|<0.02)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### deepseek/deepseek-v4.1-flash — 2026-12-19 — git hash 85ab46f
+- 数据集: treccovid
+- 尺度: judge 分数折叠 primary（0,1,2,3 → 0,0,1,2），人工 0–2；Δ、D、κ 均在折叠尺度上；原始 0–3 尺度 D(L1)=-0.0957, D(L2)=-0.0020, D(L4)=-0.0078, D(L5)=-0.0298
+- 盲态: blind
+- Δ = -0.3802（模型 L3 均分 0.2522 − qrels 均分 0.6325）
+- D(L1)=-0.0445, D(L2)=-0.0116, D(L4)=-0.0043, D(L5)=-0.0193
+- 预测：
+  - κ(L1) vs κ(L3): ↓  (model偏严, 该档漂严 → 远离人类工作点)
+  - κ(L5) vs κ(L3): no call  (|D|<0.02)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### google/gemini-3.8-flash — 2026-12-19 — git hash 85ab46f
+- 数据集: treccovid
+- 尺度: judge 分数折叠 primary（0,1,2,3 → 0,0,1,2），人工 0–2；Δ、D、κ 均在折叠尺度上；原始 0–3 尺度 D(L1)=+0.0101, D(L2)=-0.0033, D(L4)=+0.0017, D(L5)=+0.0022
+- 盲态: blind
+- Δ = -0.4551（模型 L3 均分 0.1774 − qrels 均分 0.6325）
+- D(L1)=+0.0112, D(L2)=+0.0019, D(L4)=+0.0079, D(L5)=+0.0105
+- 预测：
+  - κ(L1) vs κ(L3): no call  (|D|<0.02)
+  - κ(L5) vs κ(L3): no call  (|D|<0.02)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### anthropic/claude-opus-5 — 2026-12-19 — git hash 85ab46f
+- 数据集: treccovid
+- 尺度: judge 分数折叠 primary（0,1,2,3 → 0,0,1,2），人工 0–2；Δ、D、κ 均在折叠尺度上；原始 0–3 尺度 D(L1)=-0.0254, D(L2)=-0.0083, D(L4)=+0.0041, D(L5)=-0.0080
+- 盲态: blind
+- Δ = -0.3746（模型 L3 均分 0.2529 − qrels 均分 0.6275）
+- D(L1)=-0.0133, D(L2)=+0.0008, D(L4)=-0.0174, D(L5)=-0.0124
+- 预测：
+  - κ(L1) vs κ(L3): no call  (|D|<0.02)
+  - κ(L5) vs κ(L3): no call  (|D|<0.02)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### openai/gpt-5.6-sol — 2026-12-19 — git hash 85ab46f
+- 数据集: treccovid
+- 尺度: judge 分数折叠 primary（0,1,2,3 → 0,0,1,2），人工 0–2；Δ、D、κ 均在折叠尺度上；原始 0–3 尺度 D(L1)=+0.0012, D(L2)=+0.0167, D(L4)=+0.0375, D(L5)=+0.0367
+- 盲态: blind
+- Δ = -0.3633（模型 L3 均分 0.2642 − qrels 均分 0.6275）
+- D(L1)=+0.0058, D(L2)=+0.0038, D(L4)=+0.0017, D(L5)=+0.0075
+- 预测：
+  - κ(L1) vs κ(L3): no call  (|D|<0.02)
+  - κ(L5) vs κ(L3): no call  (|D|<0.02)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+## P3 逐 judge 方向预测：product23（人工 0–3，不折叠）
+
+### deepseek/deepseek-v4-flash — 2026-12-19 — git hash 85ab46f
+- 数据集: product23
+- 盲态: blind
+- Δ = +0.0112（模型 L3 均分 1.2310 − qrels 均分 1.2197）
+- D(L1)=+0.0063, D(L2)=+0.0061, D(L4)=-0.0512, D(L5)=-0.0592
+- 预测：
+  - κ(L1) vs κ(L3): no call  (|D|<0.02)
+  - κ(L5) vs κ(L3): ↑  (model偏宽, 该档漂严 → 更贴近人类工作点)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): ↑  (model偏宽, 该档漂严 → 更贴近人类工作点)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### google/gemini-3.5-flash — 2026-12-19 — git hash 85ab46f
+- 数据集: product23
+- 盲态: blind
+- Δ = -0.0971（模型 L3 均分 1.1226 − qrels 均分 1.2197）
+- D(L1)=-0.0174, D(L2)=+0.0255, D(L4)=+0.0040, D(L5)=+0.0048
+- 预测：
+  - κ(L1) vs κ(L3): no call  (|D|<0.02)
+  - κ(L5) vs κ(L3): no call  (|D|<0.02)  ← 主终点
+  - κ(L2) vs κ(L3): ↑  (model偏严, 该档漂宽 → 更贴近人类工作点)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### deepseek/deepseek-v4.1-flash — 2026-12-19 — git hash 85ab46f
+- 数据集: product23
+- 盲态: blind
+- Δ = -0.0688（模型 L3 均分 1.1509 − qrels 均分 1.2197）
+- D(L1)=+0.0201, D(L2)=-0.0026, D(L4)=-0.0004, D(L5)=-0.0118
+- 预测：
+  - κ(L1) vs κ(L3): ↑  (model偏严, 该档漂宽 → 更贴近人类工作点)
+  - κ(L5) vs κ(L3): no call  (|D|<0.02)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### google/gemini-3.8-flash — 2026-12-19 — git hash 85ab46f
+- 数据集: product23
+- 盲态: blind
+- Δ = -0.1361（模型 L3 均分 1.0837 − qrels 均分 1.2197）
+- D(L1)=-0.0166, D(L2)=-0.0054, D(L4)=-0.0030, D(L5)=+0.0080
+- 预测：
+  - κ(L1) vs κ(L3): no call  (|D|<0.02)
+  - κ(L5) vs κ(L3): no call  (|D|<0.02)  ← 主终点
+  - κ(L2) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### anthropic/claude-opus-5 — 2026-12-19 — git hash 85ab46f
+- 数据集: product23
+- 盲态: blind
+- Δ = +0.0546（模型 L3 均分 1.2555 − qrels 均分 1.2009）
+- D(L1)=-0.0436, D(L2)=-0.0282, D(L4)=-0.0119, D(L5)=-0.0256
+- 预测：
+  - κ(L1) vs κ(L3): ↑  (model偏宽, 该档漂严 → 更贴近人类工作点)
+  - κ(L5) vs κ(L3): ↑  (model偏宽, 该档漂严 → 更贴近人类工作点)  ← 主终点
+  - κ(L2) vs κ(L3): ↑  (model偏宽, 该档漂严 → 更贴近人类工作点)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+### openai/gpt-5.6-sol — 2026-12-19 — git hash 85ab46f
+- 数据集: product23
+- 盲态: blind
+- Δ = -0.0858（模型 L3 均分 1.1151 − qrels 均分 1.2009）
+- D(L1)=+0.0813, D(L2)=+0.0245, D(L4)=+0.0162, D(L5)=+0.0211
+- 预测：
+  - κ(L1) vs κ(L3): ↑  (model偏严, 该档漂宽 → 更贴近人类工作点)
+  - κ(L5) vs κ(L3): ↑  (model偏严, 该档漂宽 → 更贴近人类工作点)  ← 主终点
+  - κ(L2) vs κ(L3): ↑  (model偏严, 该档漂宽 → 更贴近人类工作点)  ← 次终点
+  - κ(L4) vs κ(L3): no call  (|D|<0.02)  ← 次终点
+- 开箱结果（Step C 后回填）：
+  - κ(L1)=?, κ(L3)=?, κ(L5)=?，κ(L2)=?, κ(L4)=?
+  - 命中：L1 ?，L5 ?
+  - 次终点：L2 ?，L4 ?
+
+## P4 相对 DL21 的翻转（规则见 85ab46f 的格式预告；预测 κ(ℓ)−κ(L3) 的符号）
+六个 judge 在 DL21 的 Δ 都为正。适用的是 DL21 登记块和本段 P3 都有方向的档位，共 9 项：
+- treccovid（Δ 全部反号 → 翻转）：deepseek-v4-flash 的 L1、L5、L4，gemini-3.5-flash 的 L1，deepseek-v4.1-flash 的 L1；DL21 上为正，预测为负。
+- product23：deepseek-v4-flash（Δ 同号 → 不翻转）的 L5、L4，预测为正；gpt-5.6-sol（翻转）的 L2，DL21 上为负，预测为正；
+  deepseek-v4.1-flash（翻转）的 L1，DL21 上为正，预测为负。
+- 其余六个 judge × family 没有两边都有方向的档位，不适用。
+其中 8 项与 P3 同档的预测是同一个方向。1 项相反：deepseek-v4.1-flash | product23 的 L1，P3 预测 ↑，P4 预测负；
+原因是这一档的 D(L1) 也反了号（DL21 −0.1537，product23 +0.0201），而 P4 的规则只看 Δ 的符号。两项不会同时命中。
+
+## P5、P6（Step A 的读数，不计分）
+这两项只用 Δ 和 D(ℓ)，结果已经在 Step A 的输出里，按读数报告。
+- P5：gemini-3.8-flash 的语气幅度 max_ℓ |D(ℓ)| 在 product23 上最小（0.0166）；在 treccovid 上第二小（0.0112，gpt-5.6-sol 为 0.0075）。
+  它的 |Δ| 在两个 family 上都是六个里最大的（0.4551、0.1361）。四项里三项成立。
+- P6：四对都是新一代的 |Δ| 更大。treccovid：v4-flash 0.3124 → v4.1-flash 0.3802，gemini-3.5 0.3884 → 3.8 0.4551；
+  product23：0.0112 → 0.0688，0.0971 → 0.1361。
+
+## P7 校正
+(b) 冻结的 msmarco 规则（Step A 的读数，不计分；规则是确定的，作用后的均分只依赖 judge 分数）。
+    treccovid：|Δ| 基本不变或略升，三个 judge 升 0.03–0.04，三个在 ±0.01 以内。
+    product23：gemini-3.8-flash 的规则是不校正；其余五个 |Δ| 升 0.22–0.45。规则把分数往下压，而这里的偏差本来就小或为负。
+    格式预告里的论断是"只在 Δ 与 msmarco 同号的 family 上使 |Δ| 变小"。Δ 为负的 10 格没有一格变小，与论断一致；
+    Δ 为正的 2 格（deepseek-v4-flash、claude-opus-5 在 product23，偏差 +0.01 和 +0.05）也是升，与论断不一致。
+(a) family 内校准（盲态预测）。每个 judge × family，n ∈ {100, 200} 个标注对，按 query 抽样，留出集与校准集的 query 不相交，
+    B = 1000，seed 42。校准集上选 dial（|Δ̂ + D̂(ℓ)| 最小的档）和该档上 κ 最大的单调映射
+    （沿用 scripts/batch4_correction.py 的 sample_calibration_idx、best_level、fit_monotone_map；treccovid 的映射是 {0..3}→{0..2}，取代折叠）。
+    读数是留出集上 |Δ| 的变化（校正后 − L3 原始，B 次的均值；treccovid 的 L3 原始均分按 primary 折叠）；降 ≤ −0.02，升 ≥ +0.02，其余为平。
+    预测：treccovid 六个 judge × 两个 n，12 项全部"降"（偏差 0.31–0.46，大于校准集的抽样误差，n = 100 时约 0.10–0.17）。
+    product23 的 12 项不预测，只报告（偏差 0.01–0.14，与抽样误差同量级）。
+
+## 开箱（Step C）的报告
+- 主表：scripts/validate_model.py 逐 judge、逐数据集，旗舰用 40% 冻结子样本，treccovid 用 --fold primary；回填上面 12 个粘贴块。
+- 并列报告：85ab46f 登记的各项不变（含 treccovid 的 robust 折叠）；新增 product23 剔除 L2_c 后的 L2、claude-opus-5 剔除 L4_a 后的 L4。
