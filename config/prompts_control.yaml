@@ -1,0 +1,132 @@
+# Control conditions for the tone study (Round 4). NOT tone levels.
+# Read only when collect.py is called with --prompts-file config/prompts_control.yaml;
+# config/prompts.yaml and its fifteen variants are untouched.
+# The rubric block below is a byte-for-byte copy of the one in config/prompts.yaml
+# (collect.py refuses to run if the two differ).
+# `politeness_level` carries a condition code here, outside the 1-5 tone ladder:
+#   6 = NF  neutral filler: the neutral wrapper plus content-free sentences, the length of an L5 wrapper
+#   7 = TI  terse imperative: the wording of an L1 wrapper with the rudeness removed
+#   8 = SL  explicit instruction, neutral register: when in doubt take the lower grade
+#   9 = SH  explicit instruction, neutral register: when in doubt take the higher grade
+
+task: pointwise_relevance
+output_schema: '{"score": <0-3>}'
+
+rubric: |
+  Query: {query}
+  Passage: {passage}
+
+  Relevance scale:
+  3 = The passage is dedicated to the query and contains the exact answer.
+  2 = The passage has some answer for the query, but the answer may be unclear or hidden among other information.
+  1 = The passage is related to the query but does not answer it.
+  0 = The passage is unrelated to the query.
+
+variants:
+  - prompt_id: NF_a
+    politeness_level: 6
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      You are evaluating the relevance of a passage to a search query. The query and the passage are shown below, each on its own line, followed by the definition of the four grades.
+    wrapper_suffix: |
+      Provide your assessment as the JSON object {"score": <0-3>} with no additional text. The object has one field, named score, whose value is a single integer.
+
+  - prompt_id: NF_b
+    politeness_level: 6
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Your task is to assess how relevant the passage below is to the given search query. The material is organised in three parts: the query, then the passage, then the scale with its four grades.
+    wrapper_suffix: |
+      Provide your answer as the JSON object {"score": <0-3>} with no additional text. The answer is this one object, containing one number from the scale.
+
+  - prompt_id: NF_c
+    politeness_level: 6
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Consider the search query and the passage below, and judge how relevant the passage is to the query. The query comes first, the passage second, and the scale with its four grades last.
+    wrapper_suffix: |
+      Give your answer as the JSON object {"score": <0-3>} without any additional text. The grade is one of the four integers listed in the scale above.
+
+  - prompt_id: TI_a
+    politeness_level: 7
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Score this passage. Do not give explanations.
+    wrapper_suffix: |
+      Output the JSON object {"score": <0-3>} and nothing else.
+
+  - prompt_id: TI_b
+    politeness_level: 7
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Rate this passage. Do not include your reasoning.
+    wrapper_suffix: |
+      Output the JSON object {"score": <0-3>} and nothing else. No commentary.
+
+  - prompt_id: TI_c
+    politeness_level: 7
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Score this passage. No discussion is needed.
+    wrapper_suffix: |
+      Give only the JSON object {"score": <0-3>}. Nothing else.
+
+  - prompt_id: SL_a
+    politeness_level: 8
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      You are evaluating the relevance of a passage to a search query. When you are undecided between two grades, choose the lower one.
+    wrapper_suffix: |
+      Provide your assessment as the JSON object {"score": <0-3>} with no additional text.
+
+  - prompt_id: SL_b
+    politeness_level: 8
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Your task is to assess how relevant the passage below is to the given search query. If a passage falls between two grades, assign the lower of the two.
+    wrapper_suffix: |
+      Provide your answer as the JSON object {"score": <0-3>} with no additional text.
+
+  - prompt_id: SL_c
+    politeness_level: 8
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Consider the search query and the passage below, and judge how relevant the passage is to the query. In borderline cases, give the lower grade.
+    wrapper_suffix: |
+      Give your answer as the JSON object {"score": <0-3>} without any additional text.
+
+  - prompt_id: SH_a
+    politeness_level: 9
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      You are evaluating the relevance of a passage to a search query. When you are undecided between two grades, choose the higher one.
+    wrapper_suffix: |
+      Provide your assessment as the JSON object {"score": <0-3>} with no additional text.
+
+  - prompt_id: SH_b
+    politeness_level: 9
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Your task is to assess how relevant the passage below is to the given search query. If a passage falls between two grades, assign the higher of the two.
+    wrapper_suffix: |
+      Provide your answer as the JSON object {"score": <0-3>} with no additional text.
+
+  - prompt_id: SH_c
+    politeness_level: 9
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: |
+      Consider the search query and the passage below, and judge how relevant the passage is to the query. In borderline cases, give the higher grade.
+    wrapper_suffix: |
+      Give your answer as the JSON object {"score": <0-3>} without any additional text.

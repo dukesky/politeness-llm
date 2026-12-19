@@ -268,9 +268,25 @@ async def main():
     ap.add_argument("--prompts", default=None,
                     help="comma-separated prompt_id substrings (e.g. 'L3,L1'); "
                          "omit to run all variants")
+    ap.add_argument("--prompts-file", default="config/prompts.yaml",
+                    help="variant file (default: the fifteen tone variants). Any other "
+                         "file must carry the rubric of config/prompts.yaml unchanged "
+                         "and none of its prompt_ids")
     args = ap.parse_args()
 
-    prompts = load_yaml("config/prompts.yaml")
+    prompts = load_yaml(args.prompts_file)
+    if args.prompts_file != "config/prompts.yaml":
+        main_prompts = load_yaml("config/prompts.yaml")
+        if prompts["rubric"] != main_prompts["rubric"]:
+            raise SystemExit(f"ERROR: the rubric of {args.prompts_file} differs from "
+                             f"config/prompts.yaml; it must be byte-identical.")
+        clash = ({v["prompt_id"] for v in prompts["variants"]}
+                 & {v["prompt_id"] for v in main_prompts["variants"]})
+        if clash:
+            raise SystemExit(f"ERROR: {args.prompts_file} reuses prompt_id(s) of "
+                             f"config/prompts.yaml: {sorted(clash)}")
+        print(f"Prompts file: {args.prompts_file} ({len(prompts['variants'])} variants; "
+              f"rubric identical to config/prompts.yaml)")
     models_cfg = load_yaml("config/models.yaml")
     cfg = {**models_cfg["defaults"], "rubric": prompts["rubric"]}
 
