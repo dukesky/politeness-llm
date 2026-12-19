@@ -447,6 +447,10 @@ class DialSampler:
         self.cm = np.zeros((self.n_queries, len(variants), top + 1, top + 1))
         np.add.at(self.cm, (qcodes, ok.prompt_id.map(vi).to_numpy(), ok.human.to_numpy(dtype=int),
                             ok.score.to_numpy(dtype=int)), 1.0)
+        # the same counts per pair, for the direct rule (kappa of each level on the labeled pairs)
+        self.cm_pair = np.zeros((self.n_pairs, len(variants), top + 1, top + 1), dtype=np.float32)
+        np.add.at(self.cm_pair, (codes, ok.prompt_id.map(vi).to_numpy(), ok.human.to_numpy(dtype=int),
+                                 ok.score.to_numpy(dtype=int)), 1.0)
 
     def draw(self, n: int, rng) -> np.ndarray:
         """n distinct pairs, collected query by query (the last query is cut)."""
@@ -468,7 +472,14 @@ class DialSampler:
                for l in LEVELS}
         imp = {l: imp[l] - imp[3] for l in (1, 2, 4, 5)}
         best = max(imp, key=lambda l: (imp[l], -l))
-        return {"offset": offset, "shift": best if imp[best] >= TIE else 3}
+        # direct rule: the level whose kappa on the labeled pairs themselves is highest,
+        # with the same abstention band (it needs the judge's labels at every level on those pairs)
+        tot = self.cm_pair[pairs].sum(axis=0).astype(float)
+        kc = {l: float(np.mean([kappa_cm(tot[v]) for v in self.by_level[l]])) for l in LEVELS}
+        gain = {l: kc[l] - kc[3] for l in (1, 2, 4, 5)}
+        bd = max(gain, key=lambda l: (gain[l], -l))
+        return {"offset": offset, "shift": best if imp[best] >= TIE else 3,
+                "direct": bd if gain[bd] >= TIE else 3}
 
     def heldout_dk(self, pairs: np.ndarray) -> dict:
         qmask = np.ones(self.n_queries, dtype=bool)
@@ -485,6 +496,8 @@ def section_D2(frames: dict, draws: int, sizes=(100, 200)) -> list:
     print("     Labeled: the L3 judgments of the n pairs.  The transitions of the shift rule come from the judge's")
     print("     score distributions over all pairs (no labels).  Realised κ change on the queries not drawn.")
     print("     use: share of draws in which the rule leaves the neutral level.")
+    print("     direct: the level with the highest κ on the labeled pairs themselves, same abstention band")
+    print("     (mean, use, P(<−.005), P(>+.005)); it needs the judge's labels at every level on those pairs.")
     print("=" * 110)
     rows = []
     for ds, df in frames.items():
@@ -502,36 +515,46 @@ def section_D2(frames: dict, draws: int, sizes=(100, 200)) -> list:
                 sm = DialSampler(d, top, r3.fold_tuple(ds, fold or "primary"))
                 for n in sizes:
                     rng = np.random.default_rng(SEED + 1000 * n + JUDGES.index(j))
-                    res = {"offset": [], "shift": [], "oracle": [], "use_offset": [], "use_shift": []}
+                    res = {"offset": [], "shift": [], "direct": [], "oracle": [],
+                           "use_offset": [], "use_shift": [], "use_direct": []}
                     for _ in range(draws):
                         pairs = sm.draw(n, rng)
                         ch, dk = sm.choose(pairs), sm.heldout_dk(pairs)
                         res["offset"].append(dk[ch["offset"]])
                         res["shift"].append(dk[ch["shift"]])
+                        res["direct"].append(dk[ch["direct"]])
                         res["oracle"].append(max(dk.values()))
                         res["use_offset"].append(ch["offset"] != 3)
                         res["use_shift"].append(ch["shift"] != 3)
+                        res["use_direct"].append(ch["direct"] != 3)
                     r = {k: np.asarray(v, dtype=float) for k, v in res.items()}
                     rows.append((name, j, n, r))
                     out.append({"collection": name, "judge": j, "n": n,
-                                **{f"{k}_mean": float(r[k].mean()) for k in ("offset", "shift", "oracle")},
-                                **{f"{k}_hurt": float((r[k] < -TIE).mean()) for k in ("offset", "shift")},
-                                **{f"{k}_help": float((r[k] > TIE).mean()) for k in ("offset", "shift")},
+                                **{f"{k}_mean": float(r[k].mean()) for k in ("offset", "shift", "direct", "oracle")},
+                                **{f"{k}_lo": float(np.percentile(r[k], 2.5)) for k in ("offset", "shift", "direct")},
+                                **{f"{k}_hi": float(np.percentile(r[k], 97.5)) for k in ("offset", "shift", "direct")},
+                                **{f"{k}_hurt": float((r[k] < -TIE).mean()) for k in ("offset", "shift", "direct")},
+                                **{f"{k}_help": float((r[k] > TIE).mean()) for k in ("offset", "shift", "direct")},
                                 "use_offset": float(r["use_offset"].mean()),
-                                "use_shift": float(r["use_shift"].mean())})
+                                "use_shift": float(r["use_shift"].mean()),
+                                "use_direct": float(r["use_direct"].mean())})
                     print(f"    {short(j):<22} {n:>4}   {r['offset'].mean():>+12.4f} {r['use_offset'].mean():>5.2f} "
                           f"{(r['offset'] < -TIE).mean():>9.2f} {(r['offset'] > TIE).mean():>9.2f}   "
                           f"{r['shift'].mean():>+12.4f} {r['use_shift'].mean():>5.2f} "
-                          f"{(r['shift'] < -TIE).mean():>9.2f} {(r['shift'] > TIE).mean():>9.2f}   {r['oracle'].mean():>+8.4f}")
+                          f"{(r['shift'] < -TIE).mean():>9.2f} {(r['shift'] > TIE).mean():>9.2f}   {r['oracle'].mean():>+8.4f}"
+                          f"   direct: {r['direct'].mean():>+8.4f} {r['use_direct'].mean():>5.2f} "
+                          f"{(r['direct'] < -TIE).mean():>5.2f} {(r['direct'] > TIE).mean():>5.2f}")
     print("\n  summary over judges (mean of the per-cell means; cells whose mean change is > +0.005 / < −0.005)")
     names = list(dict.fromkeys(m for m, _, _, _ in rows))
     for n in sizes:
         for label, sel in [(m, [r for mm, _, nn, r in rows if mm == m and nn == n]) for m in names] + \
                           [("all (primary folds)", [r for mm, _, nn, r in rows if nn == n and not mm.endswith("/robust")])]:
             line = f"    n={n:<4} {label:<22}"
-            for rule in ("offset", "shift", "oracle"):
+            for rule in ("offset", "shift", "direct", "oracle"):
                 v = np.array([r[rule].mean() for r in sel])
                 line += f"  {rule}: mean {v.mean():+.4f} helps {int((v > TIE).sum())} hurts {int((v < -TIE).sum())} of {len(v)}"
+                if rule != "oracle":
+                    line += f" P(draw<−.005) {np.mean([(r[rule] < -TIE).mean() for r in sel]):.3f}"
             print(line)
     return out
 
