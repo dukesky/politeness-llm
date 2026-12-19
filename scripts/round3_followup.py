@@ -159,8 +159,22 @@ def refold(df: pd.DataFrame, ds: str, fold) -> pd.DataFrame:
 # [S] mechanism rank correlation
 # ═══════════════════════════════════════════════════════════════════════════
 
+def gross_offset(d: pd.DataFrame) -> dict:
+    """level -> sum_g p_g |E[judge | human = g, level] - g|: the offset grade by grade, weighted by
+    the grade mix of the judged pairs (parse_ok rows for the judge means)."""
+    pairs = d.drop_duplicates(["qid", "docid"])
+    ok = d[d.parse_ok & d.score.notna()]
+    means = ok.groupby(["politeness_level", "human"]).score.mean()
+    out = {}
+    for l in LEVELS:
+        out[l] = float(sum((pairs.human == g).mean() * abs(means[(l, g)] - g)
+                           for g in sorted(pairs.human.unique())))
+    return out
+
+
 def mechanism_cells(df: pd.DataFrame, judges) -> list:
-    """One cell per judge and non-neutral level: (judge, level, Delta, D, A, kappa(L3), kappa(l), dk)."""
+    """One cell per judge and non-neutral level.  A: change of the mean offset; AG: change of the
+    grade-by-grade offset; dk: kappa(l) - kappa(L3)."""
     cells = []
     for j in judges:
         d = df[df.model_id == j]
@@ -168,30 +182,31 @@ def mechanism_cells(df: pd.DataFrame, judges) -> list:
             continue
         k = r3.level_kappas(d)
         delta, D = r3.delta_and_D(d)
+        gross = gross_offset(d)
         for l in (1, 2, 4, 5):
             cells.append({"judge": j, "level": l, "delta": delta, "D": D[l],
-                          "A": abs(delta + D[l]) - abs(delta), "k3": k[3], "k": k[l],
-                          "dk": k[l] - k[3]})
+                          "A": abs(delta + D[l]) - abs(delta), "gross3": gross[3],
+                          "AG": gross[l] - gross[3], "k3": k[3], "k": k[l], "dk": k[l] - k[3]})
     return cells
 
 
-def rho(cells: list) -> tuple:
+def rho(cells: list, x: str = "A") -> tuple:
     if len(cells) < 3:
         return float("nan"), float("nan")
-    r = spearmanr([c["A"] for c in cells], [c["dk"] for c in cells])
+    r = spearmanr([c[x] for c in cells], [c["dk"] for c in cells])
     return float(r[0]), float(r[1])
 
 
-def print_rho(label: str, cells: list) -> None:
+def print_rho(label: str, cells: list, x: str = "A") -> None:
     judges = list(dict.fromkeys(c["judge"] for c in cells))
-    r, p = rho(cells)
+    r, p = rho(cells, x)
     line = f"    {label:<34} cells {len(cells):>3}  rho = {r:+.3f}  p = {p:.2g}"
     nr = [c for c in cells if c["judge"] not in REASONING_NATIVE]
     if 3 <= len(nr) < len(cells):
-        r2, p2 = rho(nr)
+        r2, p2 = rho(nr, x)
         line += f"   | without the reasoning-native judge: cells {len(nr)}  rho = {r2:+.3f}  p = {p2:.2g}"
     if len(judges) > 2:
-        loo = [rho([c for c in cells if c["judge"] != j])[0] for j in judges]
+        loo = [rho([c for c in cells if c["judge"] != j], x)[0] for j in judges]
         line += f"   | leave one judge out: {min(loo):+.3f} .. {max(loo):+.3f}"
     print(line)
 
@@ -201,6 +216,9 @@ def section_S(frames: dict) -> None:
     print("[S] mechanism rank correlation.  A(l) = |Δ + D(l)| - |Δ| (negative: level l moves the judge")
     print("    toward the assessors' mean);  dk(l) = κ(l) - κ(L3);  Spearman over judge x level cells.")
     print("    κ = mean of the paraphrase kappas; Δ, D with the Step A convention.")
+    print("    Post hoc, grade by grade: G(l) = Σ_g p_g |E[judge | human = g, l] - g| (p_g: grade mix of the")
+    print("    judged pairs), AG(l) = G(l) - G(L3).  |Δ| / G(L3) says how one-sided the offset is (1: the")
+    print("    judge errs in one direction at every grade; 0: the grade-wise offsets cancel in the mean).")
     print("=" * 100)
     summary, pooled = [], {}
     for ds, df in frames.items():
@@ -210,21 +228,29 @@ def section_S(frames: dict) -> None:
             if not cells:
                 continue
             print(f"\n  {tag(ds, fold)}")
-            print(f"    {'judge':<30} {'lvl':>3} {'Δ':>8} {'D(l)':>8} {'A(l)':>8} {'κ(L3)':>7} {'κ(l)':>7} {'dk':>8}")
+            print(f"    {'judge':<30} {'lvl':>3} {'Δ':>8} {'D(l)':>8} {'A(l)':>8} {'κ(L3)':>7} {'κ(l)':>7} {'dk':>8}"
+                  f"   {'G(L3)':>7} {'|Δ|/G':>6} {'AG(l)':>8}")
             for c in cells:
                 print(f"    {c['judge']:<30} L{c['level']:<2} {c['delta']:>+8.4f} {c['D']:>+8.4f} "
-                      f"{c['A']:>+8.4f} {c['k3']:>7.4f} {c['k']:>7.4f} {c['dk']:>+8.4f}")
+                      f"{c['A']:>+8.4f} {c['k3']:>7.4f} {c['k']:>7.4f} {c['dk']:>+8.4f}"
+                      f"   {c['gross3']:>7.4f} {abs(c['delta']) / c['gross3']:>6.2f} {c['AG']:>+8.4f}")
             summary.append((tag(ds, fold), cells))
             if fold in (None, "primary"):
                 pooled[ds] = cells
-    print("\n  Spearman(A, dk)")
-    for label, cells in summary:
-        print_rho(label, cells)
     r3_cells = [c for ds in ROUND3 if ds in pooled for c in pooled[ds]]
-    if all(ds in pooled for ds in ROUND3):
-        print_rho("treccovid/primary + product23", r3_cells)
-    if len(pooled) > len([ds for ds in ROUND3 if ds in pooled]):
-        print_rho("all collections above (primary)", [c for cells in pooled.values() for c in cells])
+    for x, title in (("A", "Spearman(A, dk): the mean offset"),
+                     ("AG", "Spearman(AG, dk): the grade-by-grade offset (post hoc)")):
+        print(f"\n  {title}")
+        for label, cells in summary:
+            print_rho(label, cells, x)
+        if all(ds in pooled for ds in ROUND3):
+            print_rho("treccovid/primary + product23", r3_cells, x)
+        if len(pooled) > len([ds for ds in ROUND3 if ds in pooled]):
+            print_rho("all collections above (primary)", [c for cells in pooled.values() for c in cells], x)
+    print("\n  one-sidedness |Δ| / G(L3), range over the judges")
+    for label, cells in summary:
+        v = [abs(c["delta"]) / c["gross3"] for c in cells]
+        print(f"    {label:<34} {min(v):.2f} .. {max(v):.2f}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -463,6 +489,11 @@ def selftest() -> None:
     check(all(abs(c["A"] - (abs(delta + D[c["level"]]) - abs(delta))) < 1e-12 for c in mc),
           "A(l) = |Delta + D(l)| - |Delta|")
     check(rho(mc)[0] < -0.9, "a lenient synthetic judge: drifts toward the assessors raise kappa (rho < -0.9)")
+    go = gross_offset(syn)
+    check(all(abs(c["AG"] - (go[c["level"]] - go[3])) < 1e-12 for c in mc) and abs(go[1]) < 1e-12,
+          "AG(l) = G(l) - G(L3); G is 0 at the level where the synthetic judge is exact")
+    check(all(go[l] >= abs(delta + D[l]) - 1e-9 for l in LEVELS),
+          "the grade-by-grade offset is never below the absolute mean offset")
 
     # [K1]
     P, Pf, cand, base = packs_for(syn, "product23", j)
