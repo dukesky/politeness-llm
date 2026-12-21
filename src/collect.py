@@ -127,6 +127,21 @@ def scan_done(raw_dir: Path):
     return done
 
 
+def providers_on_disk(raw_dir: Path, model_id: str) -> set:
+    """Providers recorded for one model under raw_dir (records without one count as 'None')."""
+    out = set()
+    for fp in (raw_dir / slug(model_id)).glob("*.jsonl"):
+        with open(fp) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except Exception:
+                    continue
+                if r.get("model_id") == model_id:
+                    out.add(str(r.get("provider")))
+    return out
+
+
 # --------------------------------------------------------------------------
 # API call
 # --------------------------------------------------------------------------
@@ -272,6 +287,11 @@ async def main():
                     help="variant file (default: the fifteen tone variants). Any other "
                          "file must carry the rubric of config/prompts.yaml unchanged "
                          "and none of its prompt_ids")
+    ap.add_argument("--provider", default=None,
+                    help="serve the ONE selected model from this provider instead of the "
+                         "provider_order of config/models.yaml (allow_fallbacks stays "
+                         "False; models.yaml is not changed). Refused if --data-dir "
+                         "already holds records of that model from another provider")
     args = ap.parse_args()
 
     prompts = load_yaml(args.prompts_file)
@@ -307,6 +327,19 @@ async def main():
                 f"ERROR: --prompts {args.prompts!r} matched no variant. "
                 f"Known: {[v['prompt_id'] for v in prompts['variants']]}"
             )
+
+    if args.provider:
+        if len(models) != 1:
+            raise SystemExit(f"ERROR: --provider needs exactly one selected model "
+                             f"(--models); selected {[m['model_id'] for m in models]}")
+        other = providers_on_disk(Path(args.data_dir) / "raw", models[0]["model_id"]) - {args.provider}
+        if other:
+            raise SystemExit(f"ERROR: {args.data_dir} already holds records of "
+                             f"{models[0]['model_id']} from {sorted(other)}; records of "
+                             f"two providers are not mixed in one data directory.")
+        models = [{**models[0], "provider_order": [args.provider]}]
+        print(f"Provider override: {models[0]['model_id']} -> {args.provider} "
+              f"(allow_fallbacks False; config/models.yaml unchanged)")
 
     if args.dry_run:
         pairs, variants, models = pairs[:5], variants[:2], models[:1]
