@@ -83,6 +83,24 @@ class QMeans:
         return {l: float(m[l] - m[3]) for l in (1, 2, 4, 5)}
 
 
+def wrapper_sd(cell) -> float:
+    """Pooled s.d. of kappa between the wrappers of one slot (level or condition) of a cell."""
+    tot = cell.cm.sum(axis=0)
+    kv = np.array([st.kappa_cm(tot[i]) for i in range(tot.shape[0])])
+    ss = df = 0.0
+    for idx in cell.by_level.values():
+        if len(idx) > 1:
+            ss += float(((kv[idx] - kv[idx].mean()) ** 2).sum())
+            df += len(idx) - 1
+    return float(np.sqrt(ss / df))
+
+
+def z_score(x: float, draws, sd_w: float) -> float:
+    """x over a standard error with two components: the query bootstrap, and the wrapper s.d.
+    for a difference of two three-wrapper means (the two overlap in part: the s.e. is on the high side)."""
+    return float(x / np.sqrt(np.var(np.asarray(draws, dtype=float), ddof=1) + sd_w ** 2 * 2.0 / 3.0))
+
+
 def ci(draws) -> list:
     a = np.asarray(draws, dtype=float)
     return [float(np.percentile(a, 2.5)), float(np.percentile(a, 97.5))]
@@ -131,9 +149,11 @@ def section_cells(frames: dict, weights: dict, boot: int) -> dict:
         one = np.ones(len(cell.qids))
         pt, dpt = cell.evaluate(one), qm.drift(one)
         bs = [(cell.evaluate(aligned(w, cell.qids)), qm.drift(aligned(w, cell.qids))) for w in weights[k]]
+        sdw = wrapper_sd(cell)
         for slot, name in NAME_COND.items():
             r = {"judge": k[0], "dataset": k[1], "cond": name, "D": dpt[slot], "D_ci": ci([b[1][slot] for b in bs]),
                  "dk": pt[slot]["obs"], "dk_ci": ci([b[0][slot]["obs"] for b in bs]),
+                 "sd_w": sdw, "dk_z": z_score(pt[slot]["obs"], [b[0][slot]["obs"] for b in bs], sdw),
                  "m3": pt[slot]["m3"], "m2": pt[slot]["m2"], "m1": pt[slot]["m1"]}
             rows.append(r)
             draws.append([{f: b[0][slot][f] for f in ("obs", "m3", "m2", "m1")} for b in bs])
@@ -157,7 +177,10 @@ def section_cells(frames: dict, weights: dict, boot: int) -> dict:
     sig = sum(1 for r in rows if r["dk_ci"][0] > 0 or r["dk_ci"][1] < 0)
     sigd = sum(1 for r in rows if r["D_ci"][0] > 0 or r["D_ci"][1] < 0)
     out["n_dk_excl0"], out["n_D_excl0"] = sig, sigd
-    print(f"    intervals excluding zero: drift {sigd}/{len(rows)}, kappa change {sig}/{len(rows)}")
+    out["n_dk_z2"] = sum(1 for r in rows if abs(r["dk_z"]) > 2)
+    print(f"    intervals excluding zero: drift {sigd}/{len(rows)}, kappa change {sig}/{len(rows)}; "
+          f"kappa change beyond two s.e. once the variation between wrappers is added: {out['n_dk_z2']}/{len(rows)} "
+          f"({', '.join(short(r['judge']) + ' ' + r['dataset'] + ' ' + r['cond'] for r in rows if abs(r['dk_z']) > 2)})")
     for name in ("NF", "TI", "SL", "SH"):
         sel = [r for r in rows if r["cond"] == name]
         print(f"    {name}: drift excludes zero in {sum(1 for r in sel if r['D_ci'][0] > 0 or r['D_ci'][1] < 0)}/{len(sel)}, "
@@ -178,7 +201,8 @@ def section_matched(frames: dict, weights: dict, boot: int) -> list:
         bs = [(cell.evaluate(aligned(w, cell.qids)), qm.drift(aligned(w, cell.qids))) for w in weights[k]]
         m = ok.groupby(["pair", "politeness_level"]).score_raw.mean().unstack("politeness_level")
         rho = m.corr(method="spearman")
-        r = {"judge": k[0], "dataset": k[1]}
+        sdw = wrapper_sd(cell)
+        r = {"judge": k[0], "dataset": k[1], "sd_w": sdw}
         for tone, ctrl, a, b in (("L1", "TI", 1, 2), ("L5", "NF", 5, 4)):
             r[f"{tone}_{ctrl}"] = {
                 "D_tone": dpt[a], "D_tone_ci": ci([x[1][a] for x in bs]), "D_ctrl": dpt[b], "D_ctrl_ci": ci([x[1][b] for x in bs]),
@@ -186,6 +210,9 @@ def section_matched(frames: dict, weights: dict, boot: int) -> list:
                 "ratio": dpt[b] / dpt[a] if abs(dpt[a]) >= 0.02 else None,
                 "ratio_ci": ci([x[1][b] / x[1][a] for x in bs if abs(x[1][a]) > 1e-9]) if abs(dpt[a]) >= 0.02 else None,
                 "dk_tone": pt[a]["obs"], "dk_tone_ci": ci([x[0][a]["obs"] for x in bs]),
+                "dk_tone_z": z_score(pt[a]["obs"], [x[0][a]["obs"] for x in bs], sdw),
+                "dk_ctrl_z": z_score(pt[b]["obs"], [x[0][b]["obs"] for x in bs], sdw),
+                "dk_diff_z": z_score(pt[a]["obs"] - pt[b]["obs"], [x[0][a]["obs"] - x[0][b]["obs"] for x in bs], sdw),
                 "dk_ctrl": pt[b]["obs"], "dk_ctrl_ci": ci([x[0][b]["obs"] for x in bs]),
                 "dk_diff": pt[a]["obs"] - pt[b]["obs"], "dk_diff_ci": ci([x[0][a]["obs"] - x[0][b]["obs"] for x in bs]),
                 "rho_tone_ctrl": float(rho.loc[a, b]), "rho_tone_L3": float(rho.loc[a, 3]), "rho_ctrl_L3": float(rho.loc[b, 3])}
@@ -193,8 +220,8 @@ def section_matched(frames: dict, weights: dict, boot: int) -> list:
             ratio = "   n/a (|D| < 0.02)" if c["ratio"] is None else f"{c['ratio']:>5.2f} [{c['ratio_ci'][0]:.2f}, {c['ratio_ci'][1]:.2f}]"
             print(f"    {short(k[0]):<22} {k[1]:<8} D({tone}) {c['D_tone']:+.4f}  D({ctrl}) {c['D_ctrl']:+.4f}  ratio {ratio}  "
                   f"D({tone})−D({ctrl}) {c['D_diff']:+.4f} [{c['D_diff_ci'][0]:+.4f}, {c['D_diff_ci'][1]:+.4f}]")
-            print(f"    {'':<31} dk({tone}) {c['dk_tone']:+.4f}  dk({ctrl}) {c['dk_ctrl']:+.4f}  difference {c['dk_diff']:+.4f} "
-                  f"[{c['dk_diff_ci'][0]:+.4f}, {c['dk_diff_ci'][1]:+.4f}]   pair scores, Spearman: {tone}–{ctrl} {c['rho_tone_ctrl']:.3f}, "
+            print(f"    {'':<31} dk({tone}) {c['dk_tone']:+.4f} (z {c['dk_tone_z']:+.1f})  dk({ctrl}) {c['dk_ctrl']:+.4f} (z {c['dk_ctrl_z']:+.1f})  difference {c['dk_diff']:+.4f} "
+                  f"[{c['dk_diff_ci'][0]:+.4f}, {c['dk_diff_ci'][1]:+.4f}] (z {c['dk_diff_z']:+.1f})   pair scores, Spearman: {tone}–{ctrl} {c['rho_tone_ctrl']:.3f}, "
                   f"{tone}–L3 {c['rho_tone_L3']:.3f}, {ctrl}–L3 {c['rho_ctrl_L3']:.3f}")
         out.append(r)
     return out
@@ -392,6 +419,11 @@ def selftest() -> None:
     new = old.assign(provider="P", score=np.clip(old.score - (np.arange(len(old)) % 7 == 0), 0, 3))
     check(abs(agreement(new, old, ["prompt_id", "qid", "docid", "run"]) - float((new.score.to_numpy() == old.score.to_numpy()).mean())) < 1e-12
           and agreement(old, old, ["prompt_id", "qid", "docid", "run"]) == 1.0, "agreement between two providers is the share of equal scores on the same key")
+    five = df[df.politeness_level.isin([3, 6, 7, 8, 9])]
+    v5 = view(five, VIEW_COND)
+    check(abs(wrapper_sd(cell) - rp.noise_floor(v5)["sd_within"]) < 1e-9 and
+          abs(z_score(0.02, [0.0, 0.01, 0.02, 0.03, 0.04], 0.01) - 0.02 / np.sqrt(0.00025 + 0.0001 * 2 / 3)) < 1e-12,
+          "wrapper s.d. equals the noise floor of round3_pairs on the same frame; z uses both components")
     print(f"selftest: {n_ok} checks passed")
 
 
