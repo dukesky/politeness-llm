@@ -2724,3 +2724,32 @@ v4-flash dl21 −0.197 / −0.151，antique −0.010 / −0.073。D 的定义与
 
 补充（2026-12-19，仍在任何 API 调用之前）：对照条件的记录单独存放在数据目录下的 round4_control/（自己的 raw/ 与 derived/），
 已有的 derived/judgments.parquet 不变。驱动与读数脚本相应更新，代码版本 git 3478347；条件文本、预测和读法没有改动。
+
+# Round 4 修订说明 — deepseek-v4-flash 改由 SiliconFlow 提供，并加同服务商基线
+
+登记日期：2026-12-20。本说明写在 deepseek-v4-flash 的任何一条对照条件记录之前；这个 judge 目前的对照记录数是 0。
+另外两个 judge（deepseek-v4.1-flash、gemini-3.5-flash）的对照记录已经采完（122,088 条，记录花费 20.64 美元），还没有做 Step A，
+对照记录上没有算过 κ 或其他一致性指标。
+代码版本：git c95da4f（src/collect.py 的 --provider、scripts/round4_control.py）。
+
+## 改了什么
+
+- 服务商。Round 4 预登记写的是 deepseek-v4-flash 仍走 Baidu、不回退。2026-12-20 03:28 至 21:06 UTC 这个 judge 在 Baidu 上的请求
+  全部返回 429：348 个任务各等满 30 分钟后放弃，成功 0 条。OpenRouter 公开的端点列表（2026-12-21 约 01 UTC 读取）里，Baidu 端点
+  过去一天的 uptime、延迟、吞吐都没有数值，同一模型的其余八个端点是 99–100%。所以这一轮这个 judge 改由 SiliconFlow 提供
+  （fp8，与 Baidu 端点精度相同；deepseek-v4.1-flash 一直由它提供），仍然不回退。
+- 同服务商基线。在 SiliconFlow 上用同一批 pair 重采这个 judge 的 L1、L3、L5：config/prompts.yaml 里现有的九个 prompt_id，
+  文字不变，每个 2 次，dl21 与 antique 共 63,648 次。对照条件的 84,864 次不变。
+- 存放。新记录全部在 round4_control/ 子目录里；主表 derived/judgments.parquet、config/prompts.yaml、config/prompts_control.yaml、
+  config/models.yaml 都不变。子目录里这个 judge 只有 SiliconFlow 的记录，脚本遇到别的服务商的记录会停下。
+- 费用。这个 judge 的 148,512 次调用按 SiliconFlow 标价估计 4.2 美元；总上限 40 美元不变。
+
+## 怎么读
+
+- 这个 judge 的 Δ、D、模型蕴含的 Δκ 和 κ 全部在 SiliconFlow 的记录内部计算：D(条件) = 条件均分 − SiliconFlow 的 L3 均分，
+  与之比较的 D(L1)、D(L5) 也取 SiliconFlow 的。Baidu 的旧记录只并列给出，不与新记录混算。
+- 预测 C1–C4 和判读规则的文字不改。规则里按阈值选块的两处（|D(L1)| ≥ 0.02 的块、|D(L5)| ≥ 0.02 的块），这个 judge 的两个块
+  用同一阈值、按 SiliconFlow 上实测的 D(L1)、D(L5) 重新判定；预登记里列出的块是按 Baidu 的数值写的，两套数值都报告。
+  若 |D(L5)| ≥ 0.02 的块因此不是三个，"三个里两个以上"按过半数执行（只有一个块时看那一个，两个块时须两个都达到）。
+- Step A 的盲态范围包括新基线：Step B 登记之前，对照条件和 SiliconFlow 基线都不算 κ。
+- 没有预测、只报告：同一批 pair 上两个服务商的 L1 / L3 / L5 均分、D 和 κ，以及 L3 同一记录键上分数相同的比例。
