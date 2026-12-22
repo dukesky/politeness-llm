@@ -127,6 +127,21 @@ def scan_done(raw_dir: Path):
     return done
 
 
+def grade_logprobs(lp):
+    """The part of a choice's `logprobs` that concerns the grade: for every generated token that
+    is a digit 0-3 (spaces ignored), its position, the token, and the top alternatives with their
+    log-probabilities.  None if the provider returned no token log-probabilities."""
+    content = (lp or {}).get("content")
+    if not content:
+        return None
+    out = []
+    for i, t in enumerate(content):
+        if str(t.get("token", "")).strip() in ("0", "1", "2", "3"):
+            out.append({"pos": i, "token": t.get("token"), "logprob": t.get("logprob"),
+                        "top": [[a.get("token"), a.get("logprob")] for a in (t.get("top_logprobs") or [])]})
+    return out
+
+
 def providers_on_disk(raw_dir: Path, model_id: str) -> set:
     """Providers recorded for one model under raw_dir (records without one count as 'None')."""
     out = set()
@@ -171,6 +186,9 @@ async def _call_one_inner(session, sem, task, cfg, out_files, code_version, limi
         if model.get("provider_order"):
             payload["provider"] = {"order": model["provider_order"],
                                    "allow_fallbacks": False}
+        if cfg.get("logprobs"):
+            payload["logprobs"] = True
+            payload["top_logprobs"] = int(cfg["logprobs"])
         reasoning_mode = model.get("reasoning_mode")
         if reasoning_mode in ("omit", "mandatory"):
             pass  # send no reasoning param
@@ -249,6 +267,7 @@ async def _call_one_inner(session, sem, task, cfg, out_files, code_version, limi
             "finish_reason": finish_reason,
             "raw_output": text,
             "usage": body.get("usage"),
+            **({"grade_logprobs": grade_logprobs(choice.get("logprobs"))} if cfg.get("logprobs") else {}),
             "latency_s": round(latency, 3),
             "code_version": code_version,
             "ts": time.time(),
@@ -287,6 +306,10 @@ async def main():
                     help="variant file (default: the fifteen tone variants). Any other "
                          "file must carry the rubric of config/prompts.yaml unchanged "
                          "and none of its prompt_ids")
+    ap.add_argument("--logprobs", type=int, default=0, metavar="K",
+                    help="also request token log-probabilities with the K most likely alternatives "
+                         "and store those of the grade token (record field grade_logprobs); the "
+                         "request is refused by providers that do not return them")
     ap.add_argument("--provider", default=None,
                     help="serve the ONE selected model from this provider instead of the "
                          "provider_order of config/models.yaml (allow_fallbacks stays "
@@ -309,6 +332,9 @@ async def main():
               f"rubric identical to config/prompts.yaml)")
     models_cfg = load_yaml("config/models.yaml")
     cfg = {**models_cfg["defaults"], "rubric": prompts["rubric"]}
+    if args.logprobs:
+        cfg["logprobs"] = args.logprobs
+        print(f"Token log-probabilities requested (top {args.logprobs}); stored for the grade token.")
 
     pairs = [json.loads(l) for l in open(args.pairs)]
     variants = prompts["variants"]

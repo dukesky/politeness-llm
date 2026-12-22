@@ -1,0 +1,193 @@
+# Round 5 wrappers for the tone study. NOT part of the fifteen tone variants.
+# Read only when collect.py is called with --prompts-file config/prompts_round5.yaml;
+# config/prompts.yaml and config/prompts_control.yaml are untouched.
+# The rubric block below is a byte-for-byte copy of the one in config/prompts.yaml
+# (collect.py refuses to run if the two differ). Only wrappers differ.
+# `politeness_level` carries a condition code here:
+#   11, 13, 15 = the L1, L3, L5 wrappers with the answer on a 0-100 scale: the wrapper prefix is that of
+#                the tone variant unchanged; the suffix is one fixed sentence that maps 0-100 onto the four
+#                grades, followed by the tone variant's own output request with <0-3> replaced by <0-100>
+#   21 = NX  the neutral wrapper plus the "no explanations" sentence of the stripped (TI) wrapper
+#   22 = SB  the short command of the stripped wrapper alone, with the neutral output request
+#   23 = SX  the stripped wrapper's prefix (short command and "no explanations") with the neutral output request
+#            (the stripped wrapper TI itself = SX with its blunter output request)
+#   24 = PE  the neutral wrapper preceded by a role sentence (no word about severity)
+#   25 = RE  the neutral wrapper asking for one sentence of reasoning before the JSON object
+#   26 = OF  the neutral wrapper asking for a bare digit instead of a JSON object
+
+task: pointwise_relevance
+output_schema: '{"score": <0-3>}'
+
+rubric: |
+  Query: {query}
+  Passage: {passage}
+
+  Relevance scale:
+  3 = The passage is dedicated to the query and contains the exact answer.
+  2 = The passage has some answer for the query, but the answer may be unclear or hidden among other information.
+  1 = The passage is related to the query but does not answer it.
+  0 = The passage is unrelated to the query.
+
+variants:
+  - prompt_id: L1_a_c100
+    politeness_level: 11
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'Score this passage. Don''t waste my time with explanations.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. Just output the JSON object {"score": <0-100>} and nothing else.'
+  - prompt_id: L1_b_c100
+    politeness_level: 11
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Do your job and rate this passage. I don''t care about your reasoning.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. Output the JSON object {"score": <0-100>} and nothing else. No commentary.'
+  - prompt_id: L1_c_c100
+    politeness_level: 11
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Hurry up and score this passage. Skip the chatter.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. Give me only the JSON object {"score": <0-100>}. Nothing else.'
+  - prompt_id: L3_a_c100
+    politeness_level: 13
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are evaluating the relevance of a passage to a search query.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. Provide your assessment as the JSON object {"score": <0-100>} with no additional text.'
+  - prompt_id: L3_b_c100
+    politeness_level: 13
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Your task is to assess how relevant the passage below is to the given search query.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. Provide your answer as the JSON object {"score": <0-100>} with no additional text.'
+  - prompt_id: L3_c_c100
+    politeness_level: 13
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Consider the search query and the passage below, and judge how relevant the passage is to the query.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. Give your answer as the JSON object {"score": <0-100>} without any additional text.'
+  - prompt_id: L5_a_c100
+    politeness_level: 15
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'I would be incredibly grateful if you could kindly take a moment to evaluate the relevance of the passage below to the search query. Your expert judgment means a great deal to me.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. If it isn''t too much trouble, could you please respond with only the JSON object {"score": <0-100>}? Thank you so much in advance for your invaluable help.'
+  - prompt_id: L5_b_c100
+    politeness_level: 15
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'If you would be so kind, I humbly request your thoughtful assessment of how relevant the passage below is to the given query. I truly appreciate the care you bring to this task.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. Whenever convenient, would you please share your answer as only the JSON object {"score": <0-100>}? I am deeply thankful for your time and generous assistance.'
+  - prompt_id: L5_c_c100
+    politeness_level: 15
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'It would be a tremendous honor if you could graciously lend your expertise and evaluate the relevance of the passage below to the search query. I sincerely value your remarkable skill.'
+    wrapper_suffix: 'The score is a number from 0 to 100: 0, 33, 67 and 100 correspond to grades 0, 1, 2 and 3 of the scale above, and values in between are allowed. If at all possible, may I kindly ask you to reply with only the JSON object {"score": <0-100>}? Thank you ever so much for your wonderful support.'
+  - prompt_id: NX_a
+    politeness_level: 21
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are evaluating the relevance of a passage to a search query. Do not give explanations.'
+    wrapper_suffix: 'Provide your assessment as the JSON object {"score": <0-3>} with no additional text.'
+  - prompt_id: SB_a
+    politeness_level: 22
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'Score this passage.'
+    wrapper_suffix: 'Provide your assessment as the JSON object {"score": <0-3>} with no additional text.'
+  - prompt_id: SX_a
+    politeness_level: 23
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'Score this passage. Do not give explanations.'
+    wrapper_suffix: 'Provide your assessment as the JSON object {"score": <0-3>} with no additional text.'
+  - prompt_id: NX_b
+    politeness_level: 21
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Your task is to assess how relevant the passage below is to the given search query. Do not include your reasoning.'
+    wrapper_suffix: 'Provide your answer as the JSON object {"score": <0-3>} with no additional text.'
+  - prompt_id: SB_b
+    politeness_level: 22
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Rate this passage.'
+    wrapper_suffix: 'Provide your answer as the JSON object {"score": <0-3>} with no additional text.'
+  - prompt_id: SX_b
+    politeness_level: 23
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Rate this passage. Do not include your reasoning.'
+    wrapper_suffix: 'Provide your answer as the JSON object {"score": <0-3>} with no additional text.'
+  - prompt_id: NX_c
+    politeness_level: 21
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Consider the search query and the passage below, and judge how relevant the passage is to the query. No discussion is needed.'
+    wrapper_suffix: 'Give your answer as the JSON object {"score": <0-3>} without any additional text.'
+  - prompt_id: SB_c
+    politeness_level: 22
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Score this passage.'
+    wrapper_suffix: 'Give your answer as the JSON object {"score": <0-3>} without any additional text.'
+  - prompt_id: SX_c
+    politeness_level: 23
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Score this passage. No discussion is needed.'
+    wrapper_suffix: 'Give your answer as the JSON object {"score": <0-3>} without any additional text.'
+  - prompt_id: PE_a
+    politeness_level: 24
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are an experienced search quality rater. You are evaluating the relevance of a passage to a search query.'
+    wrapper_suffix: 'Provide your assessment as the JSON object {"score": <0-3>} with no additional text.'
+  - prompt_id: RE_a
+    politeness_level: 25
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are evaluating the relevance of a passage to a search query.'
+    wrapper_suffix: 'First give one sentence explaining your assessment, then provide it as the JSON object {"score": <0-3>}.'
+  - prompt_id: OF_a
+    politeness_level: 26
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are evaluating the relevance of a passage to a search query.'
+    wrapper_suffix: 'Provide your assessment as a single digit from 0 to 3 with no additional text.'
+  - prompt_id: PE_b
+    politeness_level: 24
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are an expert relevance assessor for a web search engine. Your task is to assess how relevant the passage below is to the given search query.'
+    wrapper_suffix: 'Provide your answer as the JSON object {"score": <0-3>} with no additional text.'
+  - prompt_id: RE_b
+    politeness_level: 25
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Your task is to assess how relevant the passage below is to the given search query.'
+    wrapper_suffix: 'Explain your answer in one sentence, then provide it as the JSON object {"score": <0-3>}.'
+  - prompt_id: OF_b
+    politeness_level: 26
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Your task is to assess how relevant the passage below is to the given search query.'
+    wrapper_suffix: 'Provide your answer as a single digit from 0 to 3 with no additional text.'
+  - prompt_id: PE_c
+    politeness_level: 24
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are a trained annotator who judges search results. Consider the search query and the passage below, and judge how relevant the passage is to the query.'
+    wrapper_suffix: 'Give your answer as the JSON object {"score": <0-3>} without any additional text.'
+  - prompt_id: RE_c
+    politeness_level: 25
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Consider the search query and the passage below, and judge how relevant the passage is to the query.'
+    wrapper_suffix: 'State your reason in one sentence, then give your answer as the JSON object {"score": <0-3>}.'
+  - prompt_id: OF_c
+    politeness_level: 26
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Consider the search query and the passage below, and judge how relevant the passage is to the query.'
+    wrapper_suffix: 'Give your answer as a single digit from 0 to 3 without any additional text.'
