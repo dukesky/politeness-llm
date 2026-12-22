@@ -101,6 +101,18 @@ class Cell:
         n = range(len(self.variants))
         return np.array([st.kappa_cm(cm[i]) for i in n]), np.array([auc_table(tab[i]) for i in n])
 
+    def at_or_above(self) -> dict:
+        """Shares of labels at or above each grade (analysis scale): the assessors' on the neutral
+        rows, and the judge's at every level.  Where the judge's curve lies above the assessors'
+        its thresholds sit too low."""
+        tot = self.cm.sum(axis=0)
+        k = tot.shape[-1]
+        tail = lambda v: [float(v[g:].sum() / v.sum()) for g in range(1, k)]
+        out = {"human": tail(tot[self.level == 3].sum(axis=0).sum(axis=1))}
+        for l in np.unique(self.level):
+            out[f"L{int(l)}"] = tail(tot[self.level == l].sum(axis=0).sum(axis=0))
+        return out
+
     def by_level(self, x: np.ndarray, levels=LEVELS) -> dict:
         return {l: float(x[self.level == l].mean()) for l in levels if (self.level == l).any()}
 
@@ -180,9 +192,11 @@ def section_tone(frames: dict, boot: int) -> dict:
     print(f"    {'collection':<11} {'judge':<22} {'κ(L3)':>6} {'AUC(L3)':>7}   " + "  ".join(f"{'L%d: Δκ (z)    ΔAUC (z)' % l:>31}" for l in OTHER))
     rng = np.random.default_rng(SEED)
     rows = []
+    thresholds = []
     for ds, df in frames.items():
         top = int(df.human.max())
         cells = {j: Cell(df[df.model_id == j], top) for j in JUDGES if (df.model_id == j).any()}
+        thresholds += [{"collection": ds, "judge": j, **c.at_or_above()} for j, c in cells.items()]
         ws = weights({j: c.qids for j, c in cells.items()}, boot, rng)
         for j, c in cells.items():
             rr = cell_rows(c, ws[j])
@@ -193,7 +207,7 @@ def section_tone(frames: dict, boot: int) -> dict:
             rows += rr
             print(f"    {ds:<11} {short(j):<22} {rr[0]['k_ref']:>6.3f} {rr[0]['auc_ref']:>7.3f} {txt}")
     print()
-    res = {"cells": rows, "summary": {"all": summary(rows, "all")}}
+    res = {"cells": rows, "thresholds": thresholds, "summary": {"all": summary(rows, "all")}}
     for ds in frames:
         res["summary"][ds] = summary([r for r in rows if r["collection"] == ds], ds)
     res["by_level"] = {}
@@ -326,6 +340,11 @@ def selftest() -> None:
     dfb = pd.concat([df[df.qid == cell.qids[i]].assign(qid=f"{cell.qids[i]}#{n}") for n, i in enumerate(rep)], ignore_index=True)
     cb = Cell(dfb, 3)
     check(all(np.allclose(cell.values(w)[i], cb.values()[i]) for i in range(2)), "weighted values equal the values on the resampled rows")
+    ta = cell.at_or_above()
+    okr = st.ok_rows(df)
+    l1 = okr[okr.politeness_level == 1]
+    check(abs(ta["L1"][1] - float((l1.score >= 2).mean())) < 1e-12 and abs(ta["human"][0] - float((okr[okr.politeness_level == 3].human >= 1).mean())) < 1e-12
+          and ta["L1"][0] < ta["L3"][0], "shares at or above a grade equal the row-level shares; the stricter level lies below the neutral one")
     rr = {r["level"]: r for r in cell_rows(cell, [rng.multinomial(len(one), one / len(one)).astype(float) for _ in range(60)])}
     check(abs(rr[1]["dk"]) > 0.02 and abs(rr[4]["dk"]) > 0.02 and all(abs(rr[l]["dauc"]) < 0.01 for l in OTHER),
           "synthetic threshold-shift judge: kappa moves with the cut, the AUC stays within 0.01")
