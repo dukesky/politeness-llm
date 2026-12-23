@@ -438,6 +438,11 @@ def cmd_local(args) -> None:
     qrels = dict(x.split("=", 1) for x in args.qrels_file)
     print("ADJUSTING A JUDGE: open-weight judges (round 6)")
     res = run_all(units_local(Path(args.data_dir), qrels), args)
+    verdicts(res, [])
+    for u in res:                                                          # the smallest judge: hard grades nearly all one grade
+        if "0.8B" in u["unit"]:
+            g = {r["knob"]: r["miss"][0] for r in u["rows"] if r["need"] == "align" and r["n"] == 200}
+            print(f"B2 {u['unit']}: |ratio - 1| neutral {g['none']:.3f}, any wrapper {g.get('any wrapper', float('nan')):.3f}, cut on the expected grade {g.get(E1, float('nan')):.3f}")
     if args.json:
         Path(args.json).write_text(json.dumps(res, indent=1, default=float), encoding="utf-8")
 

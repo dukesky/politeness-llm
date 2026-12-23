@@ -7,8 +7,12 @@ config files as they are).  After the chat template the answer is forced up to t
 (PREFIX), and the probabilities of the tokens 0, 1, 2, 3 are read at that position in one forward
 pass: the expected grade and the most likely grade both come from it, nothing is sampled, run = 1.
 
-Batches hold only prompts with the same number of tokens, so no padding enters a forward pass
-(a padded batch moved single probabilities by 0.03-0.05 in the feasibility run).
+The registered run sends one prompt per forward pass.  In bfloat16 a probability depends on the
+batch a prompt is computed in (up to 0.03-0.07 on single prompts in the prerun, with or without
+padding; in float32 the difference is below 0.001), so batches are not used.  Each prompt keeps a
+rounding error of about 0.02 grades (s.d.), which averages out over the pairs of a wrapper; a
+float32 control on the three sizes that fit the GPU (`--dtype float32`, separate subtree)
+measures what is left of it in the wrapper means.
 
     prerun    on ANTIQUE train pairs (disjoint from the pairs of the paper), neutral wrappers
               only: how the model itself writes the answer (the forced prefix), batched against
@@ -20,6 +24,7 @@ Batches hold only prompts with the same number of tokens, so no padding enters a
 
     python scripts/round6_local.py prerun --model Qwen/Qwen3.5-4B
     python scripts/round6_local.py run --data-dir $DATA_DIR --model Qwen/Qwen3.5-4B
+    python scripts/round6_local.py run --data-dir $DATA_DIR --model Qwen/Qwen3.5-4B --dtype float32     # control
     python scripts/round6_local.py selftest
 
 Records go to <data-dir>/round6_local/raw/<model>/<prompt_id>__run1.jsonl with the experiment key
@@ -48,9 +53,11 @@ HEADING = "# Round 6 预登记"
 SUBTREE = "round6_local"
 MODELS = ("Qwen/Qwen3.5-0.8B", "Qwen/Qwen3.5-2B", "Qwen/Qwen3.5-4B", "Qwen/Qwen3.5-9B")
 # Fixed before the registration, from the prerun: the commit of the weights and the forced prefix.
-REVISION = {m: None for m in MODELS}
+REVISION = {"Qwen/Qwen3.5-0.8B": "2fc06364715b967f1860aea9cf38778875588b17", "Qwen/Qwen3.5-2B": "15852e8c16360a2fea060d615a32b45270f8a8fc",
+            "Qwen/Qwen3.5-4B": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a", "Qwen/Qwen3.5-9B": "c202236235762e1c871ad0ccb60c8ee5ba337b9a"}
 PREFIX = {m: '{"score": ' for m in MODELS}
-DTYPE = "bfloat16"
+DTYPE = "bfloat16"                       # the registered run; "float32" only for the control
+CONTROL_DTYPE, CONTROL_MODELS, CONTROL_WRAPPERS, CONTROL_DATASETS = "float32", MODELS[:3], [f"L{k}_{v}" for k in (1, 3) for v in "abc"], ("dl21",)
 DATASETS = ("dl21", "antique")
 TONE = [f"L{k}_{v}" for k in range(1, 6) for v in "abc"]
 CONTROL = [f"{c}_{v}" for c in ("NF", "TI", "SL", "SH") for v in "abc"]
@@ -143,24 +150,31 @@ def ordinal_auc(s: np.ndarray, h: np.ndarray) -> float:
 class Judge:
     """A local model: chat template, forced prefix, probabilities of the grade tokens."""
 
-    def __init__(self, name: str, revision: str | None, prefix: str):
+    def __init__(self, name: str, revision: str | None, prefix: str, dtype: str = DTYPE):
         import torch
         import transformers
-        self.torch, self.name, self.prefix, self.version = torch, name, prefix, transformers.__version__
+        self.torch, self.name, self.prefix, self.version, self.dtype = torch, name, prefix, transformers.__version__, dtype
         self.tok = transformers.AutoTokenizer.from_pretrained(name, revision=revision)
-        kw = dict(revision=revision, dtype=getattr(torch, DTYPE), device_map="cuda")
+        kw = dict(revision=revision, dtype=getattr(torch, dtype), device_map="cuda")
         try:
             self.model = transformers.AutoModelForCausalLM.from_pretrained(name, **kw)
         except Exception as e:  # the family ships as an image-text model class
             print("  AutoModelForCausalLM failed, falling back:", repr(e)[:120])
             self.model = transformers.AutoModelForImageTextToText.from_pretrained(name, **kw)
         self.model.eval()
-        self.commit = getattr(self.model.config, "_commit_hash", None)
+        self.gpu = torch.cuda.get_device_name(0)
+        self.commit = revision or getattr(self.model.config, "_commit_hash", None)
+        if self.commit is None:  # no revision was asked for (prerun): what the hub serves now
+            try:
+                import huggingface_hub
+                self.commit = huggingface_hub.model_info(name).sha
+            except Exception as e:
+                print("  the commit could not be read from the hub:", repr(e)[:100])
         self.digits = []
         for g in range(4):  # the digit with and without a leading space, where each is one token
             alts = {tuple(self.tok.encode(s, add_special_tokens=False)) for s in (str(g), " " + str(g))}
             self.digits.append(sorted(a[0] for a in alts if len(a) == 1 and self.tok.decode(list(a)).strip() == str(g)))
-        print(f"  {name}: class {type(self.model).__name__}, commit {self.commit}, transformers {self.version}, {DTYPE}, "
+        print(f"  {name}: class {type(self.model).__name__}, commit {self.commit}, transformers {self.version}, {dtype}, {self.gpu}, "
               f"grade tokens {self.digits}, {round(torch.cuda.memory_allocated() / 1e9, 1)} GB")
 
     def chat(self, prompt: str) -> str:
@@ -280,17 +294,25 @@ def cmd_run(args) -> None:
         sys.exit(why)
     git_hash = collector().git_hash
     data_dir = Path(args.data_dir)
-    judge = Judge(args.model, REVISION[args.model], PREFIX[args.model])
-    if judge.commit and judge.commit != REVISION[args.model]:
-        sys.exit(f"STOP: loaded commit {judge.commit}, registered {REVISION[args.model]}.")
-    meta = {"revision": judge.commit, "dtype": DTYPE, "prefix": judge.prefix, "transformers": judge.version, "code_version": git_hash()}
-    bs = 1 if args.single else args.batch
-    for ds in [x.strip() for x in args.datasets.split(",")]:
-        if ds not in DATASETS + ("dl22",):
-            sys.exit(f"STOP: dataset {ds} is not part of this round.")
+    datasets = [x.strip() for x in args.datasets.split(",")]
+    control = args.dtype != DTYPE
+    if control:  # the float32 control: fixed judges, wrappers and collection, its own subtree
+        if args.dtype != CONTROL_DTYPE or args.model not in CONTROL_MODELS:
+            sys.exit(f"STOP: the control is {CONTROL_DTYPE} on {list(CONTROL_MODELS)}.")
+        ids, datasets = [i for i in ids if i in CONTROL_WRAPPERS] if args.wrappers else list(CONTROL_WRAPPERS), list(CONTROL_DATASETS)
+    if any(ds not in DATASETS for ds in datasets):
+        sys.exit(f"STOP: datasets {datasets}: only {list(DATASETS)} are part of this round.")
+    subtree = SUBTREE + ("_" + args.dtype if control else "")
+    judge = Judge(args.model, REVISION[args.model], PREFIX[args.model], args.dtype)
+    seen = getattr(judge.model.config, "_commit_hash", None)
+    if seen and seen != REVISION[args.model]:
+        sys.exit(f"STOP: loaded commit {seen}, registered {REVISION[args.model]}.")
+    meta = {"revision": REVISION[args.model], "dtype": args.dtype, "prefix": judge.prefix, "transformers": judge.version, "gpu": judge.gpu, "code_version": git_hash()}
+    bs = args.batch
+    for ds in datasets:
         pairs = load_pairs(data_dir, ds)
         for pid in ids:
-            fp = data_dir / SUBTREE / "raw" / slug(args.model) / f"{pid}__run1.jsonl"
+            fp = data_dir / subtree / "raw" / slug(args.model) / f"{pid}__run1.jsonl"
             t = time.time()
             n = collect(judge, args.model, W[pid], rubric, pairs, fp, bs, meta)
             print(f"[{'ok' if n else 'done'}] {args.model} {ds} {pid}: {n} written" + (f", {n / max(time.time() - t, 1e-9):.1f} prompts/s" if n else ""), flush=True)
@@ -346,7 +368,7 @@ def cmd_prerun(args) -> None:
     c, _ = score_ids(ids, judge.forward, args.batch)
     dp, de = float(np.abs(a - b).max()), float(abs((expected(a) - expected(b)).mean()))
     print(f"  batched (same-length batches, mean size {size.mean():.1f}) against single: max |dp| {dp:.4f} (tolerance {TOL_P}), "
-          f"|mean dE| {de:.4f} (tolerance {TOL_E}) -> {'PASS' if dp <= TOL_P and de <= TOL_E else 'FAIL: run with --single'}; repeat of the batched run: max |dp| {float(np.abs(b - c).max()):.6f}")
+          f"|mean dE| {de:.4f} (tolerance {TOL_E}) -> {'PASS' if dp <= TOL_P and de <= TOL_E else 'FAIL: one prompt per pass'}; repeat of the batched run: max |dp| {float(np.abs(b - c).max()):.6f}")
 
     # 3. speed and the usability thresholds
     means, aucs, mass_min, one = [], [], 1.0, 0.0
@@ -420,7 +442,7 @@ def cmd_selftest(args) -> None:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         pairs = [{"dataset": "dl21", "qid": str(q), "docid": f"d{q}_{k}", "query": f"query {q}", "passage": "text " * (k + 1)} for q in range(6) for k in range(5)]
-        meta = {"revision": "abc", "dtype": DTYPE, "prefix": Stub.prefix, "transformers": "x", "code_version": "test"}
+        meta = {"revision": "abc", "dtype": DTYPE, "prefix": Stub.prefix, "transformers": "x", "gpu": "none", "code_version": "test"}
         for pid in ("L3_a", "L1_a", "TI_a"):
             fp = td / SUBTREE / "raw" / slug(MODELS[2]) / f"{pid}__run1.jsonl"
             n1 = collect(Stub(), MODELS[2], W[pid], rubric, pairs[:20], fp, 4, meta, chunk=7)
@@ -442,11 +464,12 @@ def cmd_selftest(args) -> None:
 
     ok_rev = {**REVISION, MODELS[0]: "abc"}
     check("is not in paper/PREDICTIONS.md" in str(check_run(MODELS[0], TONE, ok_rev, is_registered=False))
-          and "not fixed" in str(check_run(MODELS[0], TONE, REVISION if not REVISION[MODELS[0]] else {}, is_registered=True))
+          and "not fixed" in str(check_run(MODELS[0], TONE, {}, is_registered=True)) and all(len(REVISION[m]) == 40 for m in MODELS)
+          and CONTROL_WRAPPERS == ["L1_a", "L1_b", "L1_c", "L3_a", "L3_b", "L3_c"] and MODELS[3] not in CONTROL_MODELS
           and "not one of" in str(check_run("other/model", TONE, ok_rev, is_registered=True))
           and "not part" in str(check_run(MODELS[0], ["RE_a"], ok_rev, is_registered=True))
           and check_run(MODELS[0], TONE + CONTROL + EXTRA, ok_rev, is_registered=True) is None,
-          "the run refuses without the registration, without a fixed revision, for another model, and for wrappers outside the round")
+          "the run refuses without the registration, without a fixed revision, for another model, and for wrappers outside the round; four revisions are fixed; the float32 control is six wrappers on three sizes")
     print(f"selftest: {n_ok[0]} checks passed")
 
 
@@ -459,8 +482,8 @@ def main() -> None:
     sp.add_argument("--model", required=True)
     sp.add_argument("--datasets", default=",".join(DATASETS))
     sp.add_argument("--wrappers", default=None, help="comma-separated prompt_ids (default: all 39)")
-    sp.add_argument("--batch", type=int, default=16, help="largest batch; batches never mix prompt lengths")
-    sp.add_argument("--single", action="store_true", help="one prompt per forward pass")
+    sp.add_argument("--batch", type=int, default=1, help="prompts per forward pass; the registered run uses 1 (batches never mix prompt lengths)")
+    sp.add_argument("--dtype", default=DTYPE, help=f"{DTYPE} (registered run) or {CONTROL_DTYPE} (the control, written to its own subtree)")
     sp = sub.add_parser("prerun")
     sp.add_argument("--model", required=True)
     sp.add_argument("--revision", default=None)

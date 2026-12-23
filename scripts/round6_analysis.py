@@ -40,7 +40,7 @@ TONE = (1, 2, 3, 4, 5)
 D_MIN, TIE = 0.02, 0.005
 H1_RATIO, H4_RATIO, H2_MEAN, H2_AUC, H2_SHARE, H5_BAND = 1.5, 1.5, 0.05, 0.01, 0.80, (0.5, 1.5)
 # Thresholds (a) and (b) of the prerun, per judge: filled in with the registration.
-GATE = {m: None for m in rl.MODELS}
+GATE = {rl.MODELS[0]: (True, False), rl.MODELS[1]: (True, True), rl.MODELS[2]: (True, True), rl.MODELS[3]: (True, True)}
 
 
 def tools():
@@ -129,11 +129,16 @@ def drift_readings(cs: list) -> None:
     by = {(c["model"], c["dataset"]): c["blind"] for c in ok}
     small, large = rl.MODELS[0], rl.MODELS[-1]
     print("\nRegistered readings on the drifts (judges that pass threshold (a); collections " + ", ".join(rl.DATASETS) + ")")
-    h1 = [(ds, by[(small, ds)]["s_w"], by[(large, ds)]["s_w"]) for ds in rl.DATASETS if (small, ds) in by and (large, ds) in by]
-    for ds, a, b in h1:
-        print(f"  {ds}: wording noise s_w {small.split('-')[-1]} {a:.4f}, {large.split('-')[-1]} {b:.4f}, ratio {a / b:.2f}")
-    print(f"H1 s_w of the smallest judge at least {H1_RATIO} times that of the largest: {sum(a >= H1_RATIO * b for _, a, b in h1)} of {len(h1)} collections"
-          + ("" if len(h1) == len(rl.DATASETS) else "  (a judge of the pair is missing or below threshold (a))"))
+    rest = rl.MODELS[1:]
+    h1a, h1b = [], []
+    for ds in rl.DATASETS:
+        if (small, ds) in by and all((m, ds) in by for m in rest):
+            a, others = by[(small, ds)]["s_w"], [by[(m, ds)]["s_w"] for m in rest]
+            h1a.append(a >= H1_RATIO * float(np.mean(others)))
+            h1b.append(max(others) < H1_RATIO * min(others))
+            print(f"  {ds}: wording noise s_w smallest judge {a:.4f}; the other three " + ", ".join(f"{x:.4f}" for x in others) + f" (mean {np.mean(others):.4f}, largest over smallest {max(others) / min(others):.2f})")
+    print(f"H1a s_w of the smallest judge at least {H1_RATIO} times the mean of the other three: {sum(h1a)} of {len(h1a)} collections")
+    print(f"H1b among the other three the largest s_w is less than {H1_RATIO} times the smallest (no trend with size): {sum(h1b)} of {len(h1b)} collections")
     for ds in rl.DATASETS:
         seq = [(m.split("-")[-1], by[(m, ds)]["s_w"], abs(by[(m, ds)]["D"].get(1, np.nan))) for m in rl.MODELS if (m, ds) in by]
         mono = lambda v: all(x > y for x, y in zip(v, v[1:]))
@@ -152,6 +157,32 @@ def drift_readings(cs: list) -> None:
     print(f"H5 the ratio lies between {H5_BAND[0]} and {H5_BAND[1]}: {sum(H5_BAND[0] <= r <= H5_BAND[1] for _, r in h5)} of {len(h5)} cells with |D(L1)| of {D_MIN} or more and beyond two standard errors")
     h6 = [(by[k]["D"].get(8), by[k]["D"].get(9)) for k in by if 8 in by[k]["D"] and 9 in by[k]["D"]]
     print(f"H6 D(low) < 0 < D(high): {sum(a < 0 < b for a, b in h6)} of {len(h6)} cells")
+
+
+def control_report(data_dir: Path) -> list:
+    """The float32 control beside the registered bfloat16 records: expected grades on the same keys.
+    Means only (no human grade enters)."""
+    ra, _ = tools()
+    root = data_dir / (rl.SUBTREE + "_" + rl.CONTROL_DTYPE)
+    if not root.exists():
+        return []
+    key = ["model_id", "prompt_id", "dataset", "qid", "docid"]
+    a, b = ra.load_raw(data_dir / rl.SUBTREE), ra.load_raw(root)
+    m = a.merge(b, on=key, suffixes=("", "_c"))
+    out = []
+    print(f"\nPrecision control ({rl.CONTROL_DTYPE} against {rl.DTYPE}, same prompts)")
+    for (model, ds), g in m.groupby(["model_id", "dataset"]):
+        d = g.egrade_c - g.egrade
+        wm = g.groupby("prompt_id")[["egrade", "egrade_c"]].mean()
+        lv = {k: [p for p in wm.index if p.startswith(f"L{k}_")] for k in (1, 3)}
+        row = {"model": model, "dataset": ds, "n": int(len(g)), "pair_sd": float(d.std()), "pair_max": float(d.abs().max()), "wrapper_max": float((wm.egrade_c - wm.egrade).abs().max())}
+        if lv[1] and lv[3]:
+            row["D_L1"] = float(wm.egrade[lv[1]].mean() - wm.egrade[lv[3]].mean())
+            row["D_L1_control"] = float(wm.egrade_c[lv[1]].mean() - wm.egrade_c[lv[3]].mean())
+        out.append(row)
+        print(f"  {model} {ds}: {row['n']} prompts; per prompt s.d. of the difference {row['pair_sd']:.4f}, largest {row['pair_max']:.4f}; largest difference of a wrapper mean {row['wrapper_max']:.4f}"
+              + (f"; D(L1) {row['D_L1']:+.4f} against {row['D_L1_control']:+.4f}" if "D_L1" in row else ""))
+    return out
 
 
 def cmd_stepa(args) -> None:
@@ -179,8 +210,9 @@ def cmd_stepa(args) -> None:
             print("   hard grades: one grade takes 90% or more of the neutral answers on the prerun; no kappa, no sign-rule call")
         res.append(row)
     drift_readings(cs)
+    ctl = control_report(Path(args.data_dir))
     if args.json:
-        Path(args.json).write_text(json.dumps(res, indent=1, default=float), encoding="utf-8")
+        Path(args.json).write_text(json.dumps({"cells": res, "control": ctl}, indent=1, default=float), encoding="utf-8")
         print("wrote", args.json)
 
 
@@ -242,7 +274,7 @@ def cmd_selftest(args) -> None:
     rng = np.random.default_rng(3)
     rubric, W = rl.wrappers()
     shift = {1: -0.20, 2: -0.05, 3: 0.0, 4: 0.02, 5: -0.08, 6: -0.02, 7: -0.22, 8: -0.15, 9: 0.15, 21: -0.05, 22: -0.12, 23: -0.18, 24: 0.01}
-    noise = {rl.MODELS[0]: 0.12, rl.MODELS[3]: 0.03}
+    noise = {rl.MODELS[0]: 0.12, rl.MODELS[1]: 0.03, rl.MODELS[2]: 0.03, rl.MODELS[3]: 0.03}
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
         (d / "inputs").mkdir()
@@ -263,11 +295,24 @@ def cmd_selftest(args) -> None:
                             pr = np.exp(-((np.arange(4) - x) ** 2) / 0.6)
                             pr = 0.99 * pr / pr.sum()
                             fh.write(json.dumps(rl.record(model, v, p, pr, {"revision": "t"})) + "\n")
+        for pid in rl.CONTROL_WRAPPERS:                                     # a float32 control: the same answers plus a small rounding difference
+            src = d / rl.SUBTREE / "raw" / rl.slug(rl.MODELS[1]) / f"{pid}__run1.jsonl"
+            dst = d / (rl.SUBTREE + "_" + rl.CONTROL_DTYPE) / "raw" / rl.slug(rl.MODELS[1]) / f"{pid}__run1.jsonl"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with open(dst, "w") as fh:
+                for line in open(src):
+                    r = json.loads(line)
+                    if r["dataset"] == "dl21":
+                        pr = np.clip(np.array(r["grade_probs"]) + rng.normal(0, 0.004, 4), 1e-6, None)
+                        fh.write(json.dumps(rl.record(rl.MODELS[1], W[pid], r, pr, {"revision": "t"})) + "\n")
+        ctl = control_report(d)
+        check(len(ctl) == 1 and ctl[0]["n"] == 6 * 240 and 0 < ctl[0]["pair_sd"] < 0.03 and ctl[0]["wrapper_max"] < 0.005 and abs(ctl[0]["D_L1"] - ctl[0]["D_L1_control"]) < 0.005,
+              "the precision control is read on the same keys: per-prompt differences, wrapper means, D(L1) in both precisions")
         cs = cells(d, {})
         by = {(c["model"], c["dataset"]): c["blind"] for c in cs}
         b0, b3 = by[(rl.MODELS[0], "dl21")], by[(rl.MODELS[3], "dl21")]
-        check(len(cs) == 4 and b0["records"] == 39 * 240 and b0["s_w_dof"] == 26 and abs(b0["mass_min"] - 0.99) < 1e-9 and set(b0["D"]) == set(shift) - {3},
-              "four cells, 39 wrappers each, 26 degrees of freedom for the wording noise, twelve drifts against neutral")
+        check(len(cs) == 8 and b0["records"] == 39 * 240 and b0["s_w_dof"] == 26 and abs(b0["mass_min"] - 0.99) < 1e-9 and set(b0["D"]) == set(shift) - {3},
+              "eight cells, 39 wrappers each, 26 degrees of freedom for the wording noise, twelve drifts against neutral")
         check(0.04 < b0["s_w"] < 0.2 and b3["s_w"] < 0.05 and b0["s_w"] > 1.4 * b3["s_w"] and b3["D"][1] < -0.05 and b3["D"][9] > 0.04 and 0.6 < b3["D"][7] / b3["D"][1] < 1.6 and b3["p"] < 0.01,
               f"wording noise recovered (small {b0['s_w']:.3f}, large {b3['s_w']:.3f}); drifts and the tone F test of the quiet judge as constructed")
         wm = pd.Series({"a": 1.0, "b": 1.2, "c": 1.1, "d": 2.0, "e": 2.0, "f": 2.3})
@@ -276,7 +321,7 @@ def cmd_selftest(args) -> None:
         tc = cell(t)
         check(abs(tc["s_w"] - np.sqrt((0.02 + 0.06) / 4)) < 1e-9 and abs(tc["D"][1] - 1.0) < 1e-9 and abs(tc["se"][1] - tc["s_w"] * np.sqrt(2 / 3)) < 1e-9 and abs(tc["neutral_span"] - 0.2) < 1e-9,
               "s_w, drift, its standard error and the neutral span on a hand example")
-        h = hard_calls(cs[1])
+        h = hard_calls(cs[3])
         check(set(h["conditions"]) == set(NAMES.values()) - {"L3"} and all(x["call"] in ("up", "down", "no call") for x in h["conditions"].values()), "sign-rule calls on the hard grades for the twelve groups")
         import contextlib
         import io
@@ -284,7 +329,7 @@ def cmd_selftest(args) -> None:
         with contextlib.redirect_stdout(buf):
             cmd_stepa(argparse.Namespace(data_dir=str(d), qrels_file=[], json=str(d / "a.json")))
         out = buf.getvalue()
-        check("kappa" not in out.replace("no kappa", "").replace("shift model implies", "") and "H1 " in out and "H6 " in out and "H3 D(L1) < 0: 4 of 4" in out and "H6 D(low) < 0 < D(high): 4 of 4" in out,
+        check("kappa" not in out.replace("no kappa", "").replace("shift model implies", "") and "H1a " in out and "H1b " in out and "H6 " in out and "H3 D(L1) < 0: 8 of 8" in out and "H6 D(low) < 0 < D(high): 8 of 8" in out and "one grade takes 90%" in out,
               "Step A prints the drift readings and no agreement measure")
         try:
             cmd_stepc(argparse.Namespace(data_dir=str(d), qrels_file=[], json=None))
@@ -300,7 +345,7 @@ def cmd_selftest(args) -> None:
         STEP_B_HEADING = keep
         out = buf.getvalue()
         res = json.loads((d / "c.json").read_text())
-        check("H2 means move" in out and "Sign rule on the hard grades" in out and all(abs(v) < 0.03 for r in res for v in r["dauc"].values()) and all("kappa" in r for r in res),
+        check("H2 means move" in out and "Sign rule on the hard grades" in out and all(abs(v) < 0.03 for r in res for v in r["dauc"].values()) and sum("kappa" in r for r in res) == 6,
               "Step C: AUC changes small by construction, kappa and the sign-rule outcomes printed")
     print(f"selftest: {n_ok[0]} checks passed")
 
