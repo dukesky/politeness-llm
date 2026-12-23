@@ -18,7 +18,7 @@ config/prompts.yaml, config/prompts_control.yaml and config/models.yaml are not 
 
 Usage:
     python scripts/round5_collect.py plan  --data-dir $DATA_DIR [--blocks B1,B2,B3,B4,B5]
-    python scripts/round5_collect.py drive --data-dir $DATA_DIR --blocks B1 --cap 64 [--dry-run]
+    python scripts/round5_collect.py drive --data-dir $DATA_DIR --blocks B1 [--judges ...] [--dry-run]
     python scripts/round5_collect.py selftest
 """
 
@@ -40,7 +40,7 @@ R5_FILE = "config/prompts_round5.yaml"
 CTRL_FILE = "config/prompts_control.yaml"
 MAIN_FILE = "config/prompts.yaml"
 REG_HEADING = "# Round 5 预登记"
-CAP_MAX = 150.0            # hard ceiling of the script; the approved amount is passed as --cap and registered
+CAP_MAX = 72.0             # approved ceiling for the recommended blocks B1-B5 (2026-12-22); --cap may lower it, never raise it
 RECOMMENDED = ("B1", "B2", "B3", "B4", "B5")
 
 V41, V4, GEM, GPT, QWEN = ("deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-flash", "google/gemini-3.5-flash",
@@ -214,9 +214,13 @@ def cmd_drive(args) -> None:
     if miss:
         sys.exit(f"STOP: {miss}. Round 5 is registered before any call.")
     if args.cap > CAP_MAX:
-        sys.exit(f"ERROR: --cap {args.cap} is above the ceiling of this script ({CAP_MAX}).")
+        sys.exit(f"ERROR: --cap {args.cap} is above the approved ceiling ({CAP_MAX}).")
     data_dir = Path(args.data_dir)
-    ch = chunks(data_dir, parse_blocks(args.blocks))
+    blocks = parse_blocks(args.blocks)
+    extra = [b for b in blocks if b not in RECOMMENDED]
+    if extra:
+        sys.exit(f"STOP: block(s) {extra} are not approved; only {list(RECOMMENDED)} are.")
+    ch = chunks(data_dir, blocks)
     if args.judges:
         js = [j.strip() for j in args.judges.split(",")]
         ch = [c for c in ch if any(j in c["judge"] for j in js)]
@@ -331,6 +335,19 @@ def selftest() -> None:
         recs, prov = scan(d)
         check(recs == {("round5", V41, "dl21", "NX_a"): (4, 1.0)} and prov == {("round5", V41): {"SiliconFlow"}} and abs(spent(recs) - 1.0) < 1e-12,
               "cost accounting reads usage.cost of the records on disk; a torn last line is skipped")
+    def refuses(**kw):
+        a = argparse.Namespace(**{"data_dir": ".", "blocks": "B1", "cap": CAP_MAX, "judges": None, "dry_run": True, **kw})
+        keep = globals()["registered"]
+        globals()["registered"] = lambda: ""                 # past the registration gate, to reach the next checks
+        try:
+            cmd_drive(a)
+            return False
+        except SystemExit as e:
+            return str(e)
+        finally:
+            globals()["registered"] = keep
+    check("approved ceiling" in str(refuses(cap=72.01)) and "not approved" in str(refuses(blocks="B1,B6")),
+          "drive refuses a cap above 72 USD and any block outside B1-B5")
     miss = registered()
     check(isinstance(miss, str), f"registration gate reads paper/PREDICTIONS.md (now: {'in place' if not miss else 'not in place'})")
     if os.environ.get("DATA_DIR") and (Path(os.environ["DATA_DIR"]) / "inputs").exists():
@@ -347,7 +364,7 @@ def main():
         sp.add_argument("--data-dir", default=os.environ.get("DATA_DIR"), required=os.environ.get("DATA_DIR") is None)
         sp.add_argument("--blocks", default=",".join(RECOMMENDED))
         if name == "drive":
-            sp.add_argument("--cap", type=float, required=True, help="approved amount in USD; the run stops before it is crossed")
+            sp.add_argument("--cap", type=float, default=CAP_MAX, help="USD; the run stops before it is crossed (default and ceiling: the approved 72)")
             sp.add_argument("--judges", default=None, help="comma-separated substrings of model ids")
             sp.add_argument("--dry-run", action="store_true", help="send one chunk of 5 calls through src.collect --dry-run")
     sub.add_parser("selftest")

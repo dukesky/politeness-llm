@@ -1,0 +1,526 @@
+"""Round 5: readings of the supplementary collection (scripts/round5_collect.py).
+
+Subcommands (the order is fixed, as in every round):
+    stepa   blind readings: coverage, parse rates, score distributions, means and drifts, the
+            sign-rule calls and the kappa change the threshold-shift model implies from the
+            NEUTRAL labels.  No agreement measure of a new condition is computed: the human
+            grades are used on the neutral rows only (the selftest checks this by scrambling
+            the grades of every other row).
+    stepc   kappa, AUC and the verdicts on the registered predictions.  Refuses to run until the
+            Step B entry is in paper/PREDICTIONS.md.
+    selftest
+
+Units (blocks of round5_collect.py):
+    B1  L1, L3, L5 wrappers with a 0-100 answer.  Score: the number in the answer.  For kappa and
+        the sign rule the score is cut back into four grades at 16.5, 50 and 83.5 (the midpoints
+        of 0, 33, 67, 100).
+    B2  original L1, L3, L5 wrappers at a provider that returns token log-probabilities.  Score:
+        the expected grade, sum of g * p(g) over the four digits at the grade token.
+    B3  six new conditions on two judges; baseline: the judge's neutral level at the same provider
+        (main table; for deepseek-v4-flash the round-4 subtree).
+    B4  the stripped wrapper and the two instructions on a flagship judge; baseline: main table.
+    B5  a fourth judge family on the fifteen tone wrappers, with log-probabilities.
+
+AUC: probability that a relevant pair (human grade in the upper half of the scale) has a higher
+score than a non-relevant one, ties one half, on the mean of a wrapper's runs per pair; a level's
+value is the mean over its wrappers.
+
+Usage:
+    python scripts/round5_analysis.py stepa --data-dir $DATA_DIR
+    python scripts/round5_analysis.py stepc --data-dir $DATA_DIR [--json out.json]
+    python scripts/round5_analysis.py selftest
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy.stats import rankdata
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts"))
+
+import round3_followup as fu  # noqa: E402
+import round3_stepc as r3  # noqa: E402
+import round3_structure as st  # noqa: E402
+import round5_collect as rc5  # noqa: E402
+
+STEP_B_HEADING = "# Round 5 Step B 登记"
+TIE = 0.005
+D_MIN = 0.02
+CUTS100 = (16.5, 50.0, 83.5)
+AUC_BAND = 0.01
+V41, V4, GEM, GPT, QWEN = rc5.V41, rc5.V4, rc5.GEM, rc5.GPT, rc5.QWEN
+C100_LEVEL = {11: "L1", 13: "L3", 15: "L5"}
+COND = {21: "NX", 22: "SB", 23: "SX", 24: "PE", 25: "RE", 26: "OF"}
+CTRL = {7: "stripped", 8: "low", 9: "high"}
+SEED = 20261225
+BOOT = 200
+
+
+def short(j: str) -> str:
+    return j.split("/")[1]
+
+
+# ───────────────────────────── parsing ─────────────────────────────
+
+def parse100(text):
+    """The 0-100 score of an answer: the JSON object's `score`, else a bare number.  None if absent
+    or outside 0..100."""
+    if not isinstance(text, str):
+        return None
+    m = re.search(r"\{[^{}]*\}", text, re.DOTALL)
+    val = None
+    if m:
+        try:
+            val = json.loads(m.group(0)).get("score")
+        except Exception:
+            val = None
+    if val is None:
+        m = re.fullmatch(r"\s*(\d{1,3}(?:\.\d+)?)\s*", text)
+        val = m.group(1) if m else None
+    try:
+        x = float(val)
+    except (TypeError, ValueError):
+        return None
+    return x if 0.0 <= x <= 100.0 else None
+
+
+def recut(x) -> float:
+    """Four grades from a 0-100 score."""
+    return float(np.searchsorted(CUTS100, x, side="right")) if x is not None and not (isinstance(x, float) and np.isnan(x)) else float("nan")
+
+
+def expected_grade(glp):
+    """(expected grade, probability of the most likely grade) from a record's grade_logprobs:
+    the first grade token, its alternatives that are digits 0-3, probabilities renormalised
+    over the four grades.  (None, None) without log-probabilities."""
+    if not glp:
+        return None, None
+    p = np.zeros(4)
+    for tok, lp in glp[0].get("top") or []:
+        t = str(tok).strip()
+        if t in ("0", "1", "2", "3") and lp is not None:
+            p[int(t)] += float(np.exp(lp))
+    if p.sum() <= 0:
+        t, lp = str(glp[0].get("token", "")).strip(), glp[0].get("logprob")
+        if t in ("0", "1", "2", "3") and lp is not None:
+            p[int(t)] = float(np.exp(lp))
+    if p.sum() <= 0:
+        return None, None
+    p /= p.sum()
+    return float((np.arange(4) * p).sum()), float(p.max())
+
+
+def load_raw(root: Path) -> pd.DataFrame:
+    rows = []
+    for fp in sorted(root.glob("raw/*/*__run*.jsonl")):
+        with open(fp, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                e, pmax = expected_grade(r.get("grade_logprobs"))
+                rows.append({"model_id": r["model_id"], "provider": str(r.get("provider")), "prompt_id": r["prompt_id"],
+                             "politeness_level": int(r["politeness_level"]), "dataset": r["dataset"], "qid": str(r["qid"]), "docid": str(r["docid"]),
+                             "run": int(r["run"]), "score": r.get("score"), "parse_ok": bool(r.get("parse_ok")), "raw_output": r.get("raw_output"),
+                             "finish_reason": r.get("finish_reason"), "cost": float((r.get("usage") or {}).get("cost") or 0.0),
+                             "s100": parse100(r.get("raw_output")), "egrade": e, "pmax": pmax, "has_lp": r.get("grade_logprobs") is not None})
+    cols = ["model_id", "provider", "prompt_id", "politeness_level", "dataset", "qid", "docid", "run", "score", "parse_ok", "raw_output",
+            "finish_reason", "cost", "s100", "egrade", "pmax", "has_lp"]
+    df = pd.DataFrame(rows, columns=cols)
+    return df.drop_duplicates(subset=["model_id", "prompt_id", "dataset", "qid", "docid", "run"], keep="first")
+
+
+# ───────────────────────────── units ─────────────────────────────
+
+def with_human(df: pd.DataFrame, ds: str, data_dir: Path, qrels_files: dict, pairs: Path) -> pd.DataFrame:
+    q, source = fu.human_grades(ds, data_dir, qrels_files)
+    if q is None:
+        sys.exit(f"ERROR: no human grades for {ds}: {source}")
+    with open(pairs, encoding="utf-8") as f:
+        keep = {(str(p["qid"]), str(p["docid"])) for p in map(json.loads, f)}
+    m = np.fromiter(((a, b) in keep for a, b in zip(df.qid.astype(str), df.docid.astype(str))), dtype=bool, count=len(df))
+    df = df.loc[m].copy()
+    df["human"] = [q.get((ds, a, b)) for a, b in zip(df.qid.astype(str), df.docid.astype(str))]
+    df = df.dropna(subset=["human"])
+    df["human"] = df.human.astype(int)
+    return df
+
+
+def baseline(data_dir: Path, judge: str, ds: str, levels) -> pd.DataFrame:
+    """Tone levels of a judge at the provider used in round 5: the main table, or for
+    deepseek-v4-flash the round-4 subtree (SiliconFlow)."""
+    cols = ["model_id", "provider", "prompt_id", "politeness_level", "dataset", "qid", "docid", "run", "score", "parse_ok"]
+    src = data_dir / ("round4_control/derived/judgments.parquet" if judge == V4 else "derived/judgments.parquet")
+    df = pd.read_parquet(src, columns=cols, filters=[("dataset", "==", ds), ("model_id", "==", judge)])
+    df = df[df.politeness_level.astype(int).isin(list(levels))].copy()
+    df["politeness_level"] = df.politeness_level.astype(int)
+    if judge == V4:
+        df = df[df.provider.astype(str) == "SiliconFlow"]
+    return df
+
+
+def units(data_dir: Path, qrels_files: dict) -> list:
+    """Every (block, judge, collection) with its rows.  `value` names the column the unit is read
+    on; `ref` is the reference level; `names` maps level codes to labels."""
+    out = []
+    r5 = load_raw(data_dir / "round5") if (data_dir / "round5").exists() else None
+    co = load_raw(data_dir / "round5_cohere") if (data_dir / "round5_cohere").exists() else None
+    for block, specs in rc5.BLOCKS.items():
+        for judge, dss, file, wrappers, provider, logprobs, subtree in specs:
+            src = co if subtree == "round5_cohere" else r5
+            if src is None or src.empty:
+                continue
+            for ds in dss:
+                x = src[(src.model_id == judge) & (src.dataset == ds) & src.prompt_id.isin(wrappers)]
+                if x.empty:
+                    continue
+                pairs = rc5.pairs_file(data_dir, block, judge, ds)
+                expected = len(wrappers) * rc5.n_lines(pairs) * rc5.RUNS.get(judge, 2)
+                u = {"block": block, "judge": judge, "dataset": ds, "expected": expected, "ref": 3, "value": "score", "names": {}}
+                if wrappers == rc5.C100:
+                    x = x.assign(score=x.s100.map(recut), parse_ok=x.s100.notna())
+                    u.update(ref=13, value="s100", names=C100_LEVEL)
+                elif file == rc5.R5_FILE:
+                    x = pd.concat([x, baseline(data_dir, judge, ds, (1, 3)), ctrl_rows(data_dir, judge, ds)], ignore_index=True)
+                    u.update(names={**COND, 1: "L1", 7: "stripped"})
+                elif file == rc5.CTRL_FILE:
+                    x = pd.concat([x, baseline(data_dir, judge, ds, (1, 3, 5))], ignore_index=True)
+                    u.update(names={**CTRL, 1: "L1", 5: "L5"})
+                else:
+                    u.update(names={l: f"L{l}" for l in (1, 2, 4, 5) if (x.politeness_level == l).any()})
+                    if logprobs:
+                        u["value2"] = "egrade"
+                u["rows"] = with_human(x, ds, data_dir, qrels_files, pairs)
+                out.append(u)
+    return out
+
+
+def ctrl_rows(data_dir: Path, judge: str, ds: str) -> pd.DataFrame:
+    """The stripped wrapper (TI) of round 4 for the same judge, to set the new cells beside it."""
+    p = data_dir / "round4_control" / "derived" / "judgments.parquet"
+    if not p.exists():
+        return pd.DataFrame()
+    cols = ["model_id", "provider", "prompt_id", "politeness_level", "dataset", "qid", "docid", "run", "score", "parse_ok"]
+    df = pd.read_parquet(p, columns=cols, filters=[("dataset", "==", ds), ("model_id", "==", judge)])
+    df = df[df.politeness_level.astype(int) == 7].copy()
+    df["politeness_level"] = 7
+    return df
+
+
+# ───────────────────────────── blind readings ─────────────────────────────
+
+def blind(u: dict) -> dict:
+    """Per condition: coverage, parse rate, mean, drift against the reference level, the sign-rule
+    call and the kappa change the shift model implies.  The human grades enter through the
+    reference rows only."""
+    df, ref = u["rows"], u["ref"]
+    ok = df[df.parse_ok & df.score.notna()]
+    l3 = ok[ok.politeness_level == ref]
+    if l3.empty:
+        return {"conditions": {}, "note": "no reference rows"}
+    human = float(df[df.politeness_level == ref].drop_duplicates(["qid", "docid"]).human.mean())
+    m3 = float(l3.score.mean())
+    raw3, h3 = l3.score.to_numpy(dtype=int), l3.human.to_numpy(dtype=int)
+    z3 = l3.groupby(["qid", "docid"]).score.transform("mean").to_numpy(dtype=float)
+    marg3 = np.bincount(raw3, minlength=4) / len(raw3)
+    latent = st.LatentOrder(raw3, h3, z3, 3)
+
+    def moved(level):
+        vals = []
+        for _, g in ok[ok.politeness_level == level].groupby("prompt_id"):
+            mp = np.bincount(g.score.to_numpy(dtype=int), minlength=4) / len(g)
+            vals.append(st.kappa_cm(latent.moved(st.transition(marg3, mp))))
+        return float(np.mean(vals)) if vals else float("nan")
+
+    base = moved(ref)
+    out = {"delta": m3 - human, "human": human, "ref_mean": m3, "conditions": {}}
+    for code, name in u["names"].items():
+        if code == ref:
+            continue
+        x, xo = df[df.politeness_level == code], ok[ok.politeness_level == code]
+        if x.empty:
+            continue
+        drift = float(xo.score.mean()) - m3
+        c = {"records": int(len(x)), "wrappers": int(x.prompt_id.nunique()), "parse_ok": float(x.parse_ok.mean()), "mean": float(xo.score.mean()), "drift": drift,
+             "dist": (np.bincount(xo.score.to_numpy(dtype=int), minlength=4) / max(1, len(xo))).tolist(), "implied": moved(code) - base,
+             "call": ("no call" if abs(drift) < D_MIN or abs(out["delta"]) < 0.01 else ("up" if abs(out["delta"] + drift) < abs(out["delta"]) else "down"))}
+        for col in (u.get("value"), u.get("value2")):
+            if col and col != "score" and col in df.columns:
+                v, v3 = df[df.politeness_level == code][col].dropna(), df[df.politeness_level == ref][col].dropna()
+                if len(v) and len(v3):
+                    c[f"{col}_mean"], c[f"{col}_drift"] = float(v.mean()), float(v.mean() - v3.mean())
+        out["conditions"][name] = c
+    return out
+
+
+def cmd_stepa(args) -> None:
+    us = units(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
+    print("ROUND-5 STEP A (blind: no agreement measure of a new condition is computed)")
+    print("  D = mean under the condition − mean at the reference level; call = sign rule (no call if |D| < 0.02 or |Δ| < 0.01);")
+    print("  implied = κ change the threshold-shift model implies from the neutral labels (tie if |implied| < 0.005).")
+    if not us:
+        print("  no round-5 records found")
+    for u in us:
+        df = u["rows"]
+        mine = df[df.prompt_id.isin([w for spec in rc5.BLOCKS[u["block"]] for w in spec[3]])]
+        fin = mine.finish_reason.value_counts().to_dict() if "finish_reason" in mine else {}
+        print(f"\n### {u['block']} {u['judge']} — {u['dataset']}")
+        print(f"- 记录 {len(mine)} / {u['expected']}，改写 {mine.prompt_id.nunique()}，服务商 {sorted(set(mine.provider.astype(str)))}，finish_reason {fin}，记录花费 {mine.cost.sum():.2f} 美元")
+        if u["value"] == "s100":
+            v = mine.s100.dropna()
+            print(f"- 0–100 回答：可解析 {mine.s100.notna().mean():.4f}；不同取值 {v.nunique()} 个；是 10 的倍数 {float((v % 10 == 0).mean()):.3f}，是 5 的倍数 {float((v % 5 == 0).mean()):.3f}；"
+                  f"分位数 10/25/50/75/90 = {'/'.join(f'{np.percentile(v, q):.0f}' for q in (10, 25, 50, 75, 90))}")
+        if "has_lp" in mine and mine.has_lp.any():
+            print(f"- token 概率：有返回 {mine.has_lp.mean():.4f}；能算出期望等级 {mine.egrade.notna().mean():.4f}；最大概率的均值 {mine.pmax.mean():.3f}；"
+                  f"期望等级与所给等级之差的均值 {float((mine.egrade - pd.to_numeric(mine.score, errors='coerce')).mean()):+.4f}")
+        r = blind(u)
+        if not r["conditions"]:
+            print(f"- {r.get('note', '没有可读的条件')}")
+            continue
+        print(f"- Δ = {r['delta']:+.4f}（参照档均分 {r['ref_mean']:.4f} − 人工均分 {r['human']:.4f}）")
+        for name, c in r["conditions"].items():
+            tie = "tie" if abs(c["implied"]) < TIE else ("+" if c["implied"] > 0 else "−")
+            extra = "".join(f"，{k.replace('_drift', '')} 均值漂移 {v:+.3f}" for k, v in c.items() if k.endswith("_drift"))
+            print(f"- {name}: 记录 {c['records']}，改写 {c['wrappers']}，parse_ok {c['parse_ok']:.4f}，均分 {c['mean']:.4f}，D={c['drift']:+.4f}{extra}，"
+                  f"分布 {'/'.join(f'{v:.3f}' for v in c['dist'])}；符号规则: {c['call']}；模型蕴含 Δκ={c['implied']:+.4f}（{tie}）")
+
+
+# ───────────────────────────── Step C ─────────────────────────────
+
+def auc_binary(score: np.ndarray, pos: np.ndarray) -> float:
+    n1, n0 = int(pos.sum()), int((~pos).sum())
+    if n1 == 0 or n0 == 0:
+        return float("nan")
+    r = rankdata(score)
+    return float((r[pos].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
+
+
+def level_auc(df: pd.DataFrame, col: str, rng=None, boot: int = 0) -> dict:
+    """level -> (mean over wrappers of the AUC of the pair-mean score, wrapper values, bootstrap
+    draws over queries).  Relevant = human grade >= 2."""
+    x = df[df[col].notna()].copy()
+    x[col] = pd.to_numeric(x[col], errors="coerce")
+    pm = x.groupby(["qid", "docid", "prompt_id"], sort=False).agg(s=(col, "mean"), h=("human", "first"), level=("politeness_level", "first")).reset_index()
+    out = {}
+    qids = pm.qid.unique()
+    draws = [rng.integers(0, len(qids), len(qids)) for _ in range(boot)] if boot else []
+    qpos = {q: np.flatnonzero((pm.qid == q).to_numpy()) for q in qids} if boot else {}
+    for lvl, g in pm.groupby("level"):
+        vals, bs = [], np.zeros(boot)
+        for p, w in g.groupby("prompt_id"):
+            vals.append(auc_binary(w.s.to_numpy(dtype=float), w.h.to_numpy() >= 2))
+        for b, d in enumerate(draws):
+            idx = np.concatenate([qpos[qids[i]] for i in d])
+            sub = pm.iloc[idx]
+            sub = sub[sub.level == lvl]
+            bs[b] = np.mean([auc_binary(w.s.to_numpy(dtype=float), w.h.to_numpy() >= 2) for _, w in sub.groupby("prompt_id")])
+        out[int(lvl)] = {"auc": float(np.mean(vals)), "wrappers": vals, "draws": bs}
+    return out
+
+
+def cmd_stepc(args) -> None:
+    pred = (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8")
+    if STEP_B_HEADING not in pred:
+        sys.exit(f"STOP: '{STEP_B_HEADING}' is not in paper/PREDICTIONS.md. Register Step B first.")
+    us = units(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
+    rng = np.random.default_rng(SEED)
+    print("ROUND-5 STEP C  κ = mean of the wrapper kappas (linear weights); dk = κ(condition) − κ(reference);")
+    print("  AUC of the pair-mean score against human relevance (grade >= 2); z: query bootstrap and wrapper variation.")
+    res = []
+    for u in us:
+        df, ref = u["rows"], u["ref"]
+        r = blind(u)
+        if not r["conditions"]:
+            continue
+        vk = r3.variant_kappas(df)
+        lvl = df.drop_duplicates("prompt_id").set_index("prompt_id").politeness_level.astype(int)
+        kap = {c: float(np.mean([k for p, k in vk.items() if lvl[p] == c and np.isfinite(k)])) for c in sorted(set(lvl)) if any(lvl[p] == c for p in vk)}
+        cols = [c for c in (u["value"], u.get("value2")) if c]
+        aucs = {c: level_auc(df, c, rng, BOOT) for c in dict.fromkeys(cols + ["score"])}
+        print(f"\n### {u['block']} {u['judge']} — {u['dataset']}   κ(ref) = {kap[ref]:.4f}   Δ = {r['delta']:+.4f}   "
+              + "  ".join(f"AUC[{c}](ref) = {a[ref]['auc']:.4f}" for c, a in aucs.items() if ref in a))
+        for code, name in u["names"].items():
+            if code == ref or name not in r["conditions"] or code not in kap:
+                continue
+            c = r["conditions"][name]
+            dk = kap[code] - kap[ref]
+            obs = "tie" if abs(dk) < TIE else ("up" if dk > 0 else "down")
+            sign = "n/a" if c["call"] == "no call" else ("tie" if obs == "tie" else ("HIT" if obs == c["call"] else "MISS"))
+            row = {"block": u["block"], "judge": u["judge"], "dataset": u["dataset"], "cond": name, "drift": c["drift"], "dk": dk, "implied": c["implied"], "call": c["call"], "sign": sign}
+            txt = ""
+            for col, a in aucs.items():
+                if code in a and ref in a:
+                    d = a[code]["auc"] - a[ref]["auc"]
+                    sd = np.sqrt(np.mean([np.var(a[k]["wrappers"], ddof=1) for k in (code, ref) if len(a[k]["wrappers"]) > 1] or [0.0]))
+                    se = np.sqrt(np.var(a[code]["draws"] - a[ref]["draws"], ddof=1) + sd ** 2 * (1 / len(a[code]["wrappers"]) + 1 / len(a[ref]["wrappers"])))
+                    row[f"dauc_{col}"], row[f"dauc_{col}_z"] = float(d), float(d / se) if se > 0 else float("nan")
+                    txt += f"  ΔAUC[{col}]={d:+.4f} (z {row[f'dauc_{col}_z']:+.1f})"
+            for k, v in c.items():
+                if k.endswith("_drift"):
+                    row[k] = v
+            res.append(row)
+            print(f"- {name}: D={c['drift']:+.4f}  κ={kap[code]:.4f}  dk={dk:+.4f} ({obs})  符号规则 {c['call']} → {sign}；模型蕴含 {c['implied']:+.4f}，差 {dk - c['implied']:+.4f}；{txt}")
+    verdicts(res)
+    if args.json:
+        Path(args.json).write_text(json.dumps(res, indent=1, default=float), encoding="utf-8")
+        print(f"\nwrote {args.json}")
+
+
+def verdicts(res: list) -> None:
+    """The registered predictions P1-P13 read off the Step C rows."""
+    sel = lambda b, **kw: [r for r in res if r["block"] == b and all(r.get(k) == v for k, v in kw.items())]
+    print("\n登记预测的判定：")
+    b1 = sel("B1")
+    if b1:
+        calls = [r for r in b1 if (r["judge"], r["dataset"], r["cond"]) in P1_CELLS]
+        print(f"P1（0–100 均分在这 {len(P1_CELLS)} 格里低于中性）: " + f"{sum(r.get('s100_drift', np.nan) <= -0.67 for r in calls)} / {len(calls)} 格下降超过 0.67 分；"
+              + "，".join(f"{short(r['judge'])} {r['dataset']} {r['cond']} {r.get('s100_drift', float('nan')):+.2f}" for r in calls))
+        l5 = [r for r in b1 if r["cond"] == "L5"]
+        print(f"P2a（L5 的 |ΔAUC| ≤ {AUC_BAND}）: {sum(abs(r.get('dauc_s100', np.nan)) <= AUC_BAND for r in l5)} / {len(l5)}")
+        for judge, ds, kind in P2B:
+            r = [x for x in b1 if x["judge"] == judge and x["dataset"] == ds and x["cond"] == "L1"]
+            if r:
+                d = r[0].get("dauc_s100", float("nan"))
+                okv = abs(d) <= AUC_BAND if kind == "flat" else d < 0
+                print(f"P2b {short(judge)} {ds} L1（预测 {'不变' if kind == 'flat' else '下降'}）: ΔAUC {d:+.4f} → {'中' if okv else '未中'}")
+        cut = [r for r in b1 if r["call"] != "no call"]
+        print(f"P3（切回四级后的符号规则）: 出手 {len(cut)}，命中 {sum(r['sign'] == 'HIT' for r in cut)}，未中 {sum(r['sign'] == 'MISS' for r in cut)}，tie {sum(r['sign'] == 'tie' for r in cut)}")
+    b2 = sel("B2")
+    if b2:
+        calls = [r for r in b2 if (r["judge"], r["dataset"], r["cond"]) in P4_CELLS]
+        print(f"P4（换服务商后漂移同号）: {sum(r['drift'] < 0 for r in calls)} / {len(calls)}；期望等级的 ΔAUC（L5）在带内: "
+              f"{sum(abs(r.get('dauc_egrade', np.nan)) <= AUC_BAND for r in b2 if r['cond'] == 'L5')} / {sum(1 for r in b2 if r['cond'] == 'L5')}")
+    b3 = sel("B3")
+    if b3:
+        for ds in ("dl21",):
+            for judge in (V41, V4):
+                g = {r["cond"]: r for r in b3 if r["judge"] == judge and r["dataset"] == ds}
+                if {"SB", "NX", "stripped"} <= set(g):
+                    t = g["stripped"]["drift"]
+                    print(f"P5 {short(judge)} {ds}: D(stripped) {t:+.4f}；D(SB) {g['SB']['drift']:+.4f}（{g['SB']['drift'] / t:.2f} 倍，预测 ≥ 0.5 → {'中' if g['SB']['drift'] / t >= 0.5 else '未中'}）；"
+                          f"D(NX) {g['NX']['drift']:+.4f}（{g['NX']['drift'] / t:.2f} 倍，预测 < 0.5 → {'中' if g['NX']['drift'] / t < 0.5 else '未中'}）；D(SX) {g.get('SX', {}).get('drift', float('nan')):+.4f}")
+        for name in ("PE", "OF"):
+            v = [r for r in b3 if r["cond"] == name]
+            print(f"P6 {name}（|D| < 0.03）: {sum(abs(r['drift']) < 0.03 for r in v)} / {len(v)}；" + "，".join(f"{r['drift']:+.3f}" for r in v))
+        new = [r for r in b3 if r["cond"] in COND.values()]
+        both = [r for r in new if abs(r["dk"]) >= TIE and abs(r["implied"]) >= TIE]
+        calls = [r for r in new if r["call"] != "no call"]
+        print(f"P7 符号规则: 出手 {len(calls)}，命中 {sum(r['sign'] == 'HIT' for r in calls)}，未中 {sum(r['sign'] == 'MISS' for r in calls)}；"
+              f"模型: 非 tie 格同号 {sum(np.sign(r['dk']) == np.sign(r['implied']) for r in both)}/{len(both)}，|观测 − 蕴含| 中位数 {np.median([abs(r['dk'] - r['implied']) for r in new]):.4f}")
+    b4 = sel("B4")
+    if b4:
+        lo, hi, ti = [r for r in b4 if r["cond"] == "low"], [r for r in b4 if r["cond"] == "high"], [r for r in b4 if r["cond"] == "stripped"]
+        print(f"P8（旗舰：low 降、high 升）: {sum(r['drift'] < 0 for r in lo) + sum(r['drift'] > 0 for r in hi)} / {len(lo) + len(hi)}；"
+              f"P9（|D(stripped)| < 0.03）: {sum(abs(r['drift']) < 0.03 for r in ti)} / {len(ti)}")
+    b5 = sel("B5")
+    if b5:
+        calls = [r for r in b5 if r["call"] != "no call"]
+        both = [r for r in b5 if abs(r["dk"]) >= TIE and abs(r["implied"]) >= TIE]
+        print(f"P11 符号规则: 出手 {len(calls)}，命中 {sum(r['sign'] == 'HIT' for r in calls)}，未中 {sum(r['sign'] == 'MISS' for r in calls)}，tie {sum(r['sign'] == 'tie' for r in calls)}；"
+              f"P12 模型: 同号 {sum(np.sign(r['dk']) == np.sign(r['implied']) for r in both)}/{len(both)}，中位误差 {np.median([abs(r['dk'] - r['implied']) for r in b5]):.4f}；"
+              f"P13（期望等级的 |ΔAUC| ≤ {AUC_BAND}，L2/L4/L5）: {sum(abs(r.get('dauc_egrade', np.nan)) <= AUC_BAND for r in b5 if r['cond'] in ('L2', 'L4', 'L5'))} / {sum(1 for r in b5 if r['cond'] in ('L2', 'L4', 'L5'))}")
+
+
+# cells named in the registration (drift of at least 0.02 on the four-grade answer, all toward lower grades)
+P1_CELLS = {(V41, "dl21", "L1"), (V41, "dl21", "L5"), (V41, "antique", "L1"), (V4, "dl21", "L1"), (V4, "dl21", "L5"), (V4, "antique", "L5"), (GEM, "dl21", "L1")}
+P2B = ((V4, "dl21", "flat"), (GEM, "dl21", "flat"), (GPT, "dl21", "down"))
+P4_CELLS = {(V41, "dl21", "L1"), (V41, "dl21", "L5"), (V41, "antique", "L1"), (V4, "dl21", "L1"), (V4, "dl21", "L5"), (V4, "antique", "L5")}
+
+
+# ───────────────────────────── selftest ─────────────────────────────
+
+def selftest() -> None:
+    n_ok = 0
+
+    def check(cond, label):
+        nonlocal n_ok
+        if not cond:
+            sys.exit(f"SELFTEST FAILED: {label}")
+        n_ok += 1
+        print(f"  ok  {label}")
+
+    check(parse100('{"score": 67}') == 67.0 and parse100('{"score": 12.5}') == 12.5 and parse100("  40 ") == 40.0 and parse100('{"score": 140}') is None
+          and parse100("high") is None and parse100(None) is None and parse100('Sure. {"score": "80"}') == 80.0,
+          "0-100 answers: the JSON score or a bare number; out of range or missing is None")
+    check([recut(v) for v in (0, 16, 17, 33, 49.9, 50, 67, 83, 84, 100)] == [0, 0, 1, 1, 1, 2, 2, 2, 3, 3] and np.isnan(recut(None)),
+          "the 0-100 score is cut into four grades at 16.5, 50 and 83.5")
+    glp = [{"pos": 3, "token": " 2", "logprob": np.log(0.6), "top": [[" 2", np.log(0.6)], [" 1", np.log(0.3)], [" 3", np.log(0.05)], ["two", np.log(0.05)]]}]
+    e, pm = expected_grade(glp)
+    check(abs(e - (2 * 0.6 + 1 * 0.3 + 3 * 0.05) / 0.95) < 1e-12 and abs(pm - 0.6 / 0.95) < 1e-12 and expected_grade(None) == (None, None)
+          and abs(expected_grade([{"token": "1", "logprob": -0.1, "top": []}])[0] - 1.0) < 1e-12,
+          "expected grade: probabilities of the four digits at the grade token, renormalised; the token alone when no alternatives are given")
+    rng = np.random.default_rng(2)
+    s, pos = rng.normal(0, 1, 300), rng.random(300) < 0.4
+    s[pos] += 1
+    brute = np.mean([(a > b) + 0.5 * (a == b) for a in s[pos] for b in s[~pos]])
+    check(abs(auc_binary(s, pos) - brute) < 1e-12 and abs(auc_binary(np.round(s), pos) - np.mean([(a > b) + 0.5 * (a == b) for a in np.round(s[pos]) for b in np.round(s[~pos])])) < 1e-12,
+          "AUC equals the pairwise definition, ties one half")
+
+    rows = []
+    cut = {13: 0.0, 11: 0.35, 15: 0.15}
+    for q in range(60):
+        for c in range(10):
+            h = int(rng.integers(0, 4))
+            lat = h + rng.normal(0, 0.7) + 0.4
+            for code, cc in cut.items():
+                for letter in "abc":
+                    for run in (1, 2):
+                        v = float(np.clip(np.round((lat - cc + rng.normal(0, 0.25)) * 33.3 / 5) * 5, 0, 100))
+                        rows.append((V41, "SiliconFlow", f"L{code - 10}_{letter}_c100", code, "dl21", str(q), f"d{c}", run, recut(v), True, v, h))
+    df = pd.DataFrame(rows, columns="model_id provider prompt_id politeness_level dataset qid docid run score parse_ok s100 human".split())
+    u = {"block": "B1", "judge": V41, "dataset": "dl21", "ref": 13, "value": "s100", "names": C100_LEVEL, "rows": df}
+    r = blind(u)
+    c1 = r["conditions"]["L1"]
+    check(r["delta"] > 0.2 and c1["drift"] < -0.1 and c1["s100_drift"] < -5 and c1["call"] == "up" and c1["implied"] > TIE and abs(r["conditions"]["L5"]["drift"]) < abs(c1["drift"]),
+          "synthetic lenient judge on the 0-100 answer: the stricter level lowers the score, the sign rule calls a rise and the model implies one")
+    scr = df.copy()
+    other = (scr.politeness_level != 13).to_numpy()
+    scr.loc[other, "human"] = rng.permutation(scr.loc[other, "human"].to_numpy())
+    r2 = blind({**u, "rows": scr})
+    check(json.dumps(r, sort_keys=True, default=float) == json.dumps(r2, sort_keys=True, default=float),
+          "Step A is blind: scrambling the human grades of every non-reference row changes nothing in its readings")
+    a = level_auc(df, "s100", np.random.default_rng(1), 20)
+    check(abs(a[11]["auc"] - a[13]["auc"]) < 0.02 and a[13]["auc"] > 0.8 and len(a[13]["wrappers"]) == 3 and a[11]["draws"].shape == (20,),
+          "a pure threshold shift leaves the AUC of the 0-100 score within 0.02 on the synthetic judge")
+    if STEP_B_HEADING not in (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8"):
+        try:
+            cmd_stepc(argparse.Namespace(data_dir=".", qrels_file=[], json=None))
+            refused = False
+        except SystemExit:
+            refused = True
+        check(refused, "Step C refuses to run while the Step B entry is not in paper/PREDICTIONS.md")
+    print(f"selftest: {n_ok} checks passed")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("stepa", "stepc"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--data-dir", default=os.environ.get("DATA_DIR"), required=os.environ.get("DATA_DIR") is None)
+        sp.add_argument("--qrels-file", action="append", default=[], metavar="DATASET=PATH")
+        if name == "stepc":
+            sp.add_argument("--json", default=None)
+    sub.add_parser("selftest")
+    args = ap.parse_args()
+    if args.cmd == "selftest":
+        selftest()
+        return
+    os.chdir(REPO)
+    os.environ["DATA_DIR"] = str(args.data_dir)
+    {"stepa": cmd_stepa, "stepc": cmd_stepc}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()
