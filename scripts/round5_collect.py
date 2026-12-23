@@ -6,6 +6,8 @@ Blocks, as amended on 2026-12-23 (paper/PREDICTIONS.md, "Round 5 修订说明"):
     B3   six new conditions (NX, SB, SX: what in the stripped wrapper moves the judges;
          PE, RE, OF: wording that is not tone) on the two DeepSeek judges
     B3b  the neutral level of deepseek-v4.1-flash collected again, as a same-week baseline for B3
+    B3c  same-week baselines for the round-4 controls of two judges: L1 of deepseek-v4.1-flash,
+         L1 and L3 of gemini-3.5-flash (their round-4 controls had been read against September)
     B4   a flagship judge on DL21: its neutral level again, the stripped wrapper and the two
          instructions of round 4
     B5   a judge of another family on the fifteen tone wrappers, with token log-probabilities
@@ -53,7 +55,7 @@ CTRL_FILE = "config/prompts_control.yaml"
 MAIN_FILE = "config/prompts.yaml"
 REG_HEADING = "# Round 5 预登记"
 CAP_MAX = 72.0             # approved ceiling for the recommended blocks B1-B5 (2026-12-22); --cap may lower it, never raise it
-RECOMMENDED = ("B2", "B3", "B3b", "B4", "B5")        # approved, as amended
+RECOMMENDED = ("B2", "B3", "B3b", "B3c", "B4", "B5")  # approved, as amended
 CONDITIONAL = ("B1d", "B1p")                         # only after the trial outcome is recorded
 CANCELLED = ("B1",)
 
@@ -70,6 +72,7 @@ TONE135 = [f"L{l}_{k}" for l in (1, 3, 5) for k in "abc"]
 TONE = [f"L{l}_{k}" for l in (1, 2, 3, 4, 5) for k in "abc"]
 CTRL3 = [f"{c}_{k}" for c in ("TI", "SL", "SH") for k in "abc"]
 L3 = [f"L3_{k}" for k in "abc"]
+L1 = [f"L1_{k}" for k in "abc"]
 D30 = [f"L{l}_{k}_d30" for l in (1, 3, 5) for k in "abc"]
 P100 = [f"L{l}_{k}_p100" for l in (1, 3, 5) for k in "abc"]
 PILOT_WRAPPERS = ["L1_a_d30", "L3_a_d30", "L1_a_p100", "L3_a_p100"]
@@ -82,6 +85,7 @@ BLOCKS = {
     "B2": [(V41, ("dl21", "antique"), MAIN_FILE, TONE135, "Cohere", 5, "round5_cohere"), (V4, ("dl21", "antique"), MAIN_FILE, TONE135, "Cohere", 5, "round5_cohere")],
     "B3": [(V41, ("dl21", "antique"), R5_FILE, COND, None, 0, "round5"), (V4, ("dl21", "antique"), R5_FILE, COND, SF[V4], 0, "round5")],
     "B3b": [(V41, ("dl21", "antique"), MAIN_FILE, L3, None, 0, "round5")],
+    "B3c": [(V41, ("dl21", "antique"), MAIN_FILE, L1, None, 0, "round5"), (GEM, ("dl21",), MAIN_FILE, L1 + L3, None, 0, "round5")],
     "B4": [(GPT, ("dl21",), MAIN_FILE, L3, None, 0, "round5"), (GPT, ("dl21",), CTRL_FILE, CTRL3, None, 0, "round5")],
     "B1d": [(GEM, ("dl21",), R5B_FILE, D30, None, 0, "round5"), (GPT, ("dl21",), R5B_FILE, D30, None, 0, "round5")],
     "B1p": [(GEM, ("dl21",), R5B_FILE, P100, None, 0, "round5"), (GPT, ("dl21",), R5B_FILE, P100, None, 0, "round5")],
@@ -388,7 +392,8 @@ def selftest() -> None:
             (d / "inputs" / f"pairs_{ds}_flagship40.jsonl").write_text("\n".join("{}" for _ in range(k // 2)) + "\n")
         ch = chunks(d, RECOMMENDED + CONDITIONAL + CANCELLED)
         calls = lambda b: sum(c["calls"] for c in ch if c["block"] == b)
-        check(calls("B2") == 9 * 2 * 2 * 30 and calls("B3") == 18 * 2 * 2 * 30 and calls("B3b") == 3 * 2 * 30 and calls("B4") == 12 * 5 and calls("B5") == 15 * 2 * 42
+        check(calls("B2") == 9 * 2 * 2 * 30 and calls("B3") == 18 * 2 * 2 * 30 and calls("B3b") == 3 * 2 * 30 and calls("B3c") == 3 * 2 * 30 + 6 * 2 * 10
+              and calls("B4") == 12 * 5 and calls("B5") == 15 * 2 * 42
               and calls("B1d") == calls("B1p") == 9 * (2 * 10 + 5),
               "plan: calls per block follow wrappers x runs x pairs (flagship: 40% pairs, one run; B4 and the fine-grained blocks on DL21 only)")
         arg = lambda cmd, k: cmd[cmd.index(k) + 1] if k in cmd else None

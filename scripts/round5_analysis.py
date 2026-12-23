@@ -16,6 +16,9 @@ Units (blocks of round5_collect.py, as amended on 2026-12-23):
     B3   six new conditions on two judges; baseline: the judge's neutral level at the same provider,
          collected in the same weeks (deepseek-v4.1-flash: block B3b; deepseek-v4-flash: the
          round-4 subtree).  The September neutral level of the main table is printed beside it.
+    B3c  same-week L1 (and for gemini-3.5-flash L3) of the two judges whose round-4 controls had
+         been read against their September levels; the round-4 controls are read again against
+         them, the September reading printed beside (means in Step A, kappa in Step C).
     B4   a flagship judge on DL21: the stripped wrapper and the two instructions against its
          neutral level collected in the same run.
     B5   a fourth judge family on the fifteen tone wrappers, with log-probabilities.
@@ -315,6 +318,54 @@ def blind(u: dict) -> dict:
     return out
 
 
+R4_NAMES = {6: "filler", 7: "stripped", 8: "low", 9: "high"}
+
+
+def reread_round4(data_dir: Path, qrels_files: dict, agreement: bool) -> list:
+    """The round-4 controls of deepseek-v4.1-flash and gemini-3.5-flash against levels collected in
+    the same weeks (blocks B3b, B3c), beside the reading against September.  agreement=False:
+    means and drifts only (Step A).  agreement=True: kappa as well (Step C)."""
+    out = []
+    r5_dir, r4 = data_dir / "round5", data_dir / "round4_control" / "derived" / "judgments.parquet"
+    if not r5_dir.exists() or not r4.exists():
+        return out
+    r5 = load_raw(r5_dir)
+    cols = ["model_id", "provider", "prompt_id", "politeness_level", "dataset", "qid", "docid", "run", "score", "parse_ok"]
+    print("\nRound 4 的对照，改用同周的基线重读（九月的读数并列）" + ("" if agreement else "；只有均分"))
+    for judge, ds in ((V41, "dl21"), (V41, "antique"), (GEM, "dl21")):
+        pairs = rc5.pairs_file(data_dir, "B3c", judge, ds)
+        new = r5[(r5.model_id == judge) & (r5.dataset == ds) & r5.prompt_id.isin(rc5.L1 + rc5.L3)]
+        if not (new.politeness_level == 3).any():
+            continue
+        ctrl = pd.read_parquet(r4, columns=cols, filters=[("dataset", "==", ds), ("model_id", "==", judge)])
+        ctrl = ctrl[ctrl.politeness_level.astype(int).isin(list(R4_NAMES))].assign(politeness_level=lambda x: x.politeness_level.astype(int))
+        frames = {"week": with_human(pd.concat([new, ctrl], ignore_index=True), ds, data_dir, qrels_files, pairs),
+                  "sept": with_human(pd.concat([baseline(data_dir, judge, ds, (1, 3)), ctrl], ignore_index=True), ds, data_dir, qrels_files, pairs)}
+        row = {"judge": judge, "dataset": ds}
+        for tag, df in frames.items():
+            ok = df[df.parse_ok & df.score.notna()]
+            m = ok.groupby("politeness_level").score.apply(lambda v: float(v.astype(float).mean()))
+            row[tag] = {"L3": m.get(3), "D": {(f"L{c}" if c == 1 else R4_NAMES[c]): float(m[c] - m[3]) for c in m.index if c != 3}}
+            if agreement:
+                vk = r3.variant_kappas(df)
+                lvl = df.drop_duplicates("prompt_id").set_index("prompt_id").politeness_level.astype(int)
+                k = {c: float(np.mean([v for q, v in vk.items() if lvl[q] == c and np.isfinite(v)])) for c in sorted(set(lvl))}
+                row[tag]["kappa_L3"] = k[3]
+                row[tag]["dk"] = {(f"L{c}" if c == 1 else R4_NAMES[c]): k[c] - k[3] for c in k if c != 3}
+        out.append(row)
+        w, se = row["week"], row["sept"]
+        print(f"- {short(judge)} {ds}: 中性档均分 同周 {w['L3']:.4f} / 九月 {se['L3']:.4f}（差 {w['L3'] - se['L3']:+.4f}）")
+        for name in ("L1", "stripped", "filler", "low", "high"):
+            if name in w["D"] or name in se["D"]:
+                txt = f"  {name}: D 同周 {w['D'].get(name, float('nan')):+.4f} / 九月 {se['D'].get(name, float('nan')):+.4f}"
+                if agreement:
+                    txt += f"；Δκ 同周 {w['dk'].get(name, float('nan')):+.4f} / 九月 {se['dk'].get(name, float('nan')):+.4f}"
+                print(txt)
+        if "L1" in w["D"] and "stripped" in w["D"] and abs(w["D"]["L1"]) >= D_MIN:
+            print(f"  stripped / L1 = {w['D']['stripped'] / w['D']['L1']:.2f}（同周）" + (f"，{se['D']['stripped'] / se['D']['L1']:.2f}（九月）" if abs(se["D"].get("L1", 0)) >= D_MIN else ""))
+    return out
+
+
 def cmd_stepa(args) -> None:
     us = units(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
     r5 = load_raw(Path(args.data_dir) / "round5") if (Path(args.data_dir) / "round5").exists() else pd.DataFrame(columns=["prompt_id"])
@@ -353,6 +404,7 @@ def cmd_stepa(args) -> None:
             extra = "".join(f"，{k.replace('_drift', '')} 均值漂移 {v:+.3f}" for k, v in c.items() if k.endswith("_drift"))
             print(f"- {name}: 记录 {c['records']}，改写 {c['wrappers']}，parse_ok {c['parse_ok']:.4f}，均分 {c['mean']:.4f}，D={c['drift']:+.4f}{extra}，"
                   f"分布 {'/'.join(f'{v:.3f}' for v in c['dist'])}；符号规则: {c['call']}；模型蕴含 Δκ={c['implied']:+.4f}（{tie}）")
+    reread_round4(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file), agreement=False)
 
 
 def cmd_pilot(args) -> None:
@@ -455,8 +507,9 @@ def cmd_stepc(args) -> None:
             print(f"- {name}: D={c['drift']:+.4f}  κ={kap[code]:.4f}  dk={dk:+.4f} ({obs})  符号规则 {c['call']} → {sign}；模型蕴含 {c['implied']:+.4f}，差 {dk - c['implied']:+.4f}；{txt}")
     verdicts(res)
     prov = provider_report(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
+    again = reread_round4(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file), agreement=True)
     if args.json:
-        Path(args.json).write_text(json.dumps({"cells": res, "providers": prov}, indent=1, default=float), encoding="utf-8")
+        Path(args.json).write_text(json.dumps({"cells": res, "providers": prov, "round4_reread": again}, indent=1, default=float), encoding="utf-8")
         print(f"\nwrote {args.json}")
 
 
