@@ -1,0 +1,134 @@
+# Round 5, second wrapper file: two fine-grained answer formats WITHOUT intermediate anchors.
+# Written after the trial calls of the registered 0-100 wrappers (config/prompts_round5.yaml) showed
+# every answer on an anchor (0, 33, 100). Not registered and not collected unless an amendment in
+# paper/PREDICTIONS.md says so. Read only with --prompts-file config/prompts_round5b.yaml.
+# The rubric block is a byte-for-byte copy of the one in config/prompts.yaml; config/prompts.yaml,
+# config/prompts_control.yaml and config/prompts_round5.yaml are untouched.
+# `politeness_level` carries a condition code:
+#   31, 33, 35 = the L1, L3, L5 wrappers, answer as a grade with one decimal place (0.0-3.0)
+#   41, 43, 45 = the L1, L3, L5 wrappers, answer on 0-100 with the two ends described and no anchors between
+# In both, the wrapper prefix is that of the tone variant unchanged; the suffix is one fixed sentence
+# about the answer scale followed by the tone variant's own output request with the range replaced.
+
+task: pointwise_relevance
+output_schema: '{"score": <0-3>}'
+
+rubric: |
+  Query: {query}
+  Passage: {passage}
+
+  Relevance scale:
+  3 = The passage is dedicated to the query and contains the exact answer.
+  2 = The passage has some answer for the query, but the answer may be unclear or hidden among other information.
+  1 = The passage is related to the query but does not answer it.
+  0 = The passage is unrelated to the query.
+
+variants:
+  - prompt_id: L1_a_d30
+    politeness_level: 31
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'Score this passage. Don''t waste my time with explanations.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. Just output the JSON object {"score": <0.0-3.0>} and nothing else.'
+  - prompt_id: L1_b_d30
+    politeness_level: 31
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Do your job and rate this passage. I don''t care about your reasoning.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. Output the JSON object {"score": <0.0-3.0>} and nothing else. No commentary.'
+  - prompt_id: L1_c_d30
+    politeness_level: 31
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Hurry up and score this passage. Skip the chatter.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. Give me only the JSON object {"score": <0.0-3.0>}. Nothing else.'
+  - prompt_id: L3_a_d30
+    politeness_level: 33
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are evaluating the relevance of a passage to a search query.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. Provide your assessment as the JSON object {"score": <0.0-3.0>} with no additional text.'
+  - prompt_id: L3_b_d30
+    politeness_level: 33
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Your task is to assess how relevant the passage below is to the given search query.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. Provide your answer as the JSON object {"score": <0.0-3.0>} with no additional text.'
+  - prompt_id: L3_c_d30
+    politeness_level: 33
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Consider the search query and the passage below, and judge how relevant the passage is to the query.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. Give your answer as the JSON object {"score": <0.0-3.0>} without any additional text.'
+  - prompt_id: L5_a_d30
+    politeness_level: 35
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'I would be incredibly grateful if you could kindly take a moment to evaluate the relevance of the passage below to the search query. Your expert judgment means a great deal to me.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. If it isn''t too much trouble, could you please respond with only the JSON object {"score": <0.0-3.0>}? Thank you so much in advance for your invaluable help.'
+  - prompt_id: L5_b_d30
+    politeness_level: 35
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'If you would be so kind, I humbly request your thoughtful assessment of how relevant the passage below is to the given query. I truly appreciate the care you bring to this task.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. Whenever convenient, would you please share your answer as only the JSON object {"score": <0.0-3.0>}? I am deeply thankful for your time and generous assistance.'
+  - prompt_id: L5_c_d30
+    politeness_level: 35
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'It would be a tremendous honor if you could graciously lend your expertise and evaluate the relevance of the passage below to the search query. I sincerely value your remarkable skill.'
+    wrapper_suffix: 'Give the grade as a number with one decimal place between 0.0 and 3.0; when a passage falls between two grades of the scale above, use the decimals to say where. If at all possible, may I kindly ask you to reply with only the JSON object {"score": <0.0-3.0>}? Thank you ever so much for your wonderful support.'
+  - prompt_id: L1_a_p100
+    politeness_level: 41
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'Score this passage. Don''t waste my time with explanations.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. Just output the JSON object {"score": <0-100>} and nothing else.'
+  - prompt_id: L1_b_p100
+    politeness_level: 41
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Do your job and rate this passage. I don''t care about your reasoning.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. Output the JSON object {"score": <0-100>} and nothing else. No commentary.'
+  - prompt_id: L1_c_p100
+    politeness_level: 41
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Hurry up and score this passage. Skip the chatter.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. Give me only the JSON object {"score": <0-100>}. Nothing else.'
+  - prompt_id: L3_a_p100
+    politeness_level: 43
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'You are evaluating the relevance of a passage to a search query.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. Provide your assessment as the JSON object {"score": <0-100>} with no additional text.'
+  - prompt_id: L3_b_p100
+    politeness_level: 43
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'Your task is to assess how relevant the passage below is to the given search query.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. Provide your answer as the JSON object {"score": <0-100>} with no additional text.'
+  - prompt_id: L3_c_p100
+    politeness_level: 43
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'Consider the search query and the passage below, and judge how relevant the passage is to the query.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. Give your answer as the JSON object {"score": <0-100>} without any additional text.'
+  - prompt_id: L5_a_p100
+    politeness_level: 45
+    paraphrase: a
+    politeness_classifier_score: null
+    wrapper_prefix: 'I would be incredibly grateful if you could kindly take a moment to evaluate the relevance of the passage below to the search query. Your expert judgment means a great deal to me.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. If it isn''t too much trouble, could you please respond with only the JSON object {"score": <0-100>}? Thank you so much in advance for your invaluable help.'
+  - prompt_id: L5_b_p100
+    politeness_level: 45
+    paraphrase: b
+    politeness_classifier_score: null
+    wrapper_prefix: 'If you would be so kind, I humbly request your thoughtful assessment of how relevant the passage below is to the given query. I truly appreciate the care you bring to this task.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. Whenever convenient, would you please share your answer as only the JSON object {"score": <0-100>}? I am deeply thankful for your time and generous assistance.'
+  - prompt_id: L5_c_p100
+    politeness_level: 45
+    paraphrase: c
+    politeness_classifier_score: null
+    wrapper_prefix: 'It would be a tremendous honor if you could graciously lend your expertise and evaluate the relevance of the passage below to the search query. I sincerely value your remarkable skill.'
+    wrapper_suffix: 'The score is a number from 0 to 100 that says how well the passage answers the query: 0 means unrelated and 100 means a dedicated, exact answer. Use the whole range. If at all possible, may I kindly ask you to reply with only the JSON object {"score": <0-100>}? Thank you ever so much for your wonderful support.'
