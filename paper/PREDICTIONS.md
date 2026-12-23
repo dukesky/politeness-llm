@@ -2915,3 +2915,79 @@ antique：SiliconFlow 0.8723 / 0.8861 / 0.8030，Baidu 0.9207 / 0.9308 / 0.8580�
   κ 之差 +0.044（dl21）、−0.017（antique），方向与符号规则一致。同一服务商两次运行分数相同的比例是 0.95–0.97，两个服务商之间是 0.80–0.86。
 
 ---
+
+# Round 5 预登记 — 连续分数、L1 的成分、非语气措辞、旗舰上的对照、第四个 judge 家族
+
+登记日期：2026-12-22。本登记在 Round 5 的任何 API 调用之前提交，不依据任何 Round 5 的记录。
+代码版本：git e66feb8（config/prompts_round5.yaml、src/collect.py 的 --logprobs、scripts/round5_collect.py）与 git 2e669dc（scripts/round5_analysis.py、驱动的上限）。
+采集上限 72 美元，由驱动脚本按记录的 usage.cost 执行；估计 733,068 次调用、66.6 美元。
+
+## 为什么做
+
+到 Round 4 为止的结果留下四个问题。(1) 分数只有四级，"语气只移动门槛、不改变 judge 区分相关与不相关的能力"在这种量表上分不干净：
+门槛一动，并列的 pair 会合并或拆开。(2) 去掉粗鲁词的包装和 L1 一样移动 judge，但它与中性包装的差别不止一处。
+(3) 非语气的措辞变化只测过填充句和明确指令，旗舰 judge 没有跑过任何对照。(4) 较大的效应近一半来自一个 judge。
+
+## 五块
+
+| 块 | 内容 | judge | 数据集 | 调用数 |
+|---|---|---|---|---|
+| B1 | L1、L3、L5 的包装，回答改为 0–100（9 个新 prompt_id） | deepseek-v4.1-flash、deepseek-v4-flash、gemini-3.5-flash（只 dl21）、gpt-5.6-sol（冻结的 40% 子样本，1 次） | dl21、antique | 167,967 |
+| B2 | 原有的 L1、L3、L5 包装，同时取等级 token 的概率 | deepseek-v4.1-flash、deepseek-v4-flash，服务商 Cohere | dl21、antique | 127,296 |
+| B3 | 六个新条件 NX、SB、SX、PE、RE、OF（18 个新 prompt_id） | deepseek-v4.1-flash、deepseek-v4-flash | dl21、antique | 254,592 |
+| B4 | Round 4 的 TI、SL、SH | gpt-5.6-sol（子样本，1 次） | dl21、antique | 12,753 |
+| B5 | 十五个语气包装，同时取等级 token 的概率 | qwen3.7-plus（Alibaba） | dl21、antique、dl22 | 170,460 |
+
+- 新包装文件 config/prompts_round5.yaml（sha256 39829ae9899cc0cb11bbd482e93c49f382b7a480735c7c2e779441f656e1b838）。rubric 块与 config/prompts.yaml 逐字节相同；
+  config/prompts.yaml、config/prompts_control.yaml、config/models.yaml 未改动，已有变体一个字不变。
+  - 0–100 包装：前缀与对应的 L1 / L3 / L5 变体相同；后缀是一句固定的量表说明（0、33、67、100 对应 rubric 的 0、1、2、3 级，中间值可用），
+    后接该变体原来的输出要求，其中 <0-3> 换成 <0-100>。
+  - NX：中性包装加去粗鲁版里"不要解释"的那一句。SB：去粗鲁版的短命令，配中性的输出要求。SX：短命令加"不要解释"，配中性的输出要求
+    （Round 4 的去粗鲁版 TI 等于 SX 换成它自己更生硬的输出要求）。
+  - PE：中性包装前加一句角色（不含宽严词）。RE：中性包装，先给一句理由再给 JSON。OF：中性包装，只答一个 0–3 的数字。
+- pair 文件沿用已有的：pairs_dl21.jsonl（sha256 04dff398…87fc9）、pairs_antique.jsonl（0b88a2bd…4e9d）、
+  pairs_dl22.jsonl（sha256 c820ab15215cca0be8325d404d85f7e65199f4844b94394d53da6f20b6d23937）；旗舰用
+  pairs_dl21_flagship40.jsonl（sha256 1b039e42f38591caacfd39535dbcf03375c5e6c7cf458dac9432399cf53acb52）与
+  pairs_antique_flagship40.jsonl（sha256 b8fe8ba776e15d21517ff6521947b45e229303cb31898d54511354ddbccff5ed）。
+- 记录存放在数据目录下的 round5/（B2 在 round5_cohere/）；主表 derived/judgments.parquet 不变。
+- 服务商：deepseek-v4-flash 在 B1、B3 仍由 SiliconFlow 提供，基线取 Round 4 在同一服务商上采的 L1 / L3 / L5。B2 的 Cohere 对两个 DeepSeek judge 是新的服务商，
+  B5 的 qwen3.7-plus 由它在 config/models.yaml 里的服务商 Alibaba 提供；这两块的比较都只在同一服务商内部进行。
+- token 概率：Google、OpenAI、Anthropic 的端点不返回，SiliconFlow 也不返回，所以含旗舰的连续分数只有 B1 一种做法；B2、B5 是原 prompt 不变的补充。
+  若试采的 5 条里没有返回 token 概率，B2 不采，B5 照常采集但不带这一项。
+- 读数口径：0–100 的回答由分析脚本解析（采集端原样保存）；算 κ 和用符号规则时按 16.5、50、83.5 切回四级。
+  AUC：相关（人工等级 ≥ 2）的 pair 得分高于不相关 pair 的概率，平分算一半，取一个包装两次运行的均分；一个档的值是它三个包装的平均。
+  ΔAUC 是该档减去同一 judge、同一服务商的中性档。期望等级是四个数字在等级 token 上的概率加权平均。
+
+## 采集前写下的预测
+
+已有的漂移（四级回答，供对照）：deepseek-v4.1-flash dl21 D(L1) −0.154、D(L5) −0.023，antique −0.050、+0.018；
+deepseek-v4-flash（SiliconFlow）dl21 −0.160、−0.143，antique −0.014、−0.083；gemini-3.5-flash dl21 −0.084、−0.009；
+gpt-5.6-sol 在子样本上四个值都不超过 0.02。去粗鲁版的漂移：deepseek-v4.1-flash dl21 −0.161，deepseek-v4-flash dl21 −0.173。
+
+- **P1（B1，滑动）**：在四级回答上漂移达到 0.02 的七格（deepseek-v4.1-flash 的 dl21 L1、dl21 L5、antique L1；deepseek-v4-flash 的 dl21 L1、dl21 L5、antique L5；
+  gemini-3.5-flash 的 dl21 L1），0–100 的均分低于中性档，幅度超过 0.67 分（即 0.02 个等级）。
+- **P2（B1，曲线）**：(a) L5 的 |ΔAUC| ≤ 0.01，七个 judge×数据集都成立。(b) L1：deepseek-v4-flash dl21 与 gemini-3.5-flash dl21 的 |ΔAUC| ≤ 0.01；
+  gpt-5.6-sol dl21 的 ΔAUC < 0。其余四处的 L1 只报告。
+- **P3（B1，切回四级）**：切回四级后 κ 的方向按原来的符号规则（|D| < 0.02 或 |Δ| < 0.01 不出手，|Δκ| < 0.005 记 tie）；出手在 Step B 写下。
+- **P4（B2）**：换到 Cohere 后，上面七格里属于两个 DeepSeek judge 的六格漂移仍为负；用期望等级算的 L5 的 |ΔAUC| ≤ 0.01。两个服务商之间的差别只报告。
+- **P5（B3，L1 的成分）**：在 dl21 的两个 judge 上，D(SB) 与 D(TI) 同号且至少是它的一半；D(NX) 不到 D(TI) 的一半。SX 只报告。
+- **P6（B3，非语气措辞）**：PE 与 OF 的 |D| < 0.03，四个 judge×数据集里各至少三个成立。RE 不预测，只报告。
+- **P7（B3）**：六个新条件的 κ 方向按符号规则；阈值平移模型蕴含的 Δκ 在 Step B 登记，标准与 Round 4 相同（非 tie 的格同号；|观测 − 蕴含| 中位数不超过 0.01）。
+- **P8（B4）**：gpt-5.6-sol 在两个数据集上 D(SL) < 0、D(SH) > 0。
+- **P9（B4）**：gpt-5.6-sol 在两个数据集上 |D(TI)| < 0.03。
+- **P10（B5）**：qwen3.7-plus 在 dl21、dl22 上 Δ > 0，在 antique 上 Δ < 0。
+- **P11、P12（B5）**：逐档的 κ 方向与模型蕴含值按每模型验收流程在 Step B 登记，标准同上。
+- **P13（B5）**：用期望等级算，L2、L4、L5 的 |ΔAUC| ≤ 0.01（三个数据集共九格）。L1 只报告。
+
+## 结果怎么读（事先说明）
+
+- 连续分数。若 P1 在七格里至少五格成立、P2(a) 在七处里至少六处成立：在连续回答上，语气档让工作点沿同一条曲线滑动，这是"移动门槛而不改变区分能力"的直接证据。
+  若 L1 的 ΔAUC 在七处里至少四处低于 −0.01：L1 的结论写成"滑动并且损失区分能力"。
+  若 P1 成立的不到四格：语气的效应依赖四级回答的形式，论文如实写明，并以四级回答上的结果为准。
+- L1 的成分。P5 两条都成立：L1 的效应主要来自"没有任务陈述的短命令"。若 NX 达到一半：来自"不要解释"这句输出指令。
+  若两者都不到一半而 SX 达到：两者合在一起才起作用。TI 与 SX 之差是更生硬的输出要求的贡献。
+- 非语气措辞。PE、OF、RE 若在两个 judge 上都把均分移动 0.03 以上：标题里"措辞"的说法有了语气之外的支撑；若都不动：主语收窄为语气与命令形式。
+- 旗舰。P8 成立而 P9 也成立：旗舰的门槛可以被明确指令移动，但命令形式够不到它，论文写明旗舰对语气不敏感。
+  若 P8 不成立：旗舰在这个量表上的门槛不随包装移动，标题相应收窄到便宜的 judge。
+- 第四个家族。qwen3.7-plus 的逐档结果与另外六个 judge 并列报告；头条统计同时给出含与不含 deepseek-v4-flash 的两套。
+- 预测中与不中都报告。
