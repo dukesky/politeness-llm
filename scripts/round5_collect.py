@@ -224,6 +224,11 @@ def cmd_drive(args) -> None:
     if args.judges:
         js = [j.strip() for j in args.judges.split(",")]
         ch = [c for c in ch if any(j in c["judge"] for j in js)]
+    if args.wrappers:
+        ws = [w.strip() for w in args.wrappers.split(",")]
+        ch = [c for c in ch if c["prompt_id"] in ws]
+    if args.no_logprobs:
+        ch = [{**c, "logprobs": 0} for c in ch]
     if not ch:
         sys.exit("ERROR: nothing selected.")
     print(f"ROUND-5 DRIVE  cap {args.cap:.2f} USD  chunks {len(ch)}  dry-run {args.dry_run}")
@@ -336,7 +341,7 @@ def selftest() -> None:
         check(recs == {("round5", V41, "dl21", "NX_a"): (4, 1.0)} and prov == {("round5", V41): {"SiliconFlow"}} and abs(spent(recs) - 1.0) < 1e-12,
               "cost accounting reads usage.cost of the records on disk; a torn last line is skipped")
     def refuses(**kw):
-        a = argparse.Namespace(**{"data_dir": ".", "blocks": "B1", "cap": CAP_MAX, "judges": None, "dry_run": True, **kw})
+        a = argparse.Namespace(**{"data_dir": ".", "blocks": "B1", "cap": CAP_MAX, "judges": None, "wrappers": None, "no_logprobs": False, "dry_run": True, **kw})
         keep = globals()["registered"]
         globals()["registered"] = lambda: ""                 # past the registration gate, to reach the next checks
         try:
@@ -366,6 +371,8 @@ def main():
         if name == "drive":
             sp.add_argument("--cap", type=float, default=CAP_MAX, help="USD; the run stops before it is crossed (default and ceiling: the approved 72)")
             sp.add_argument("--judges", default=None, help="comma-separated substrings of model ids")
+            sp.add_argument("--wrappers", default=None, help="comma-separated prompt_ids (exact), e.g. for a dry-run of one wrapper")
+            sp.add_argument("--no-logprobs", action="store_true", help="do not request token log-probabilities (if the trial calls show the provider returns none)")
             sp.add_argument("--dry-run", action="store_true", help="send one chunk of 5 calls through src.collect --dry-run")
     sub.add_parser("selftest")
     args = ap.parse_args()
