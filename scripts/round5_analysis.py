@@ -10,16 +10,19 @@ Subcommands (the order is fixed, as in every round):
             Step B entry is in paper/PREDICTIONS.md.
     selftest
 
-Units (blocks of round5_collect.py):
-    B1  L1, L3, L5 wrappers with a 0-100 answer.  Score: the number in the answer.  For kappa and
-        the sign rule the score is cut back into four grades at 16.5, 50 and 83.5 (the midpoints
-        of 0, 33, 67, 100).
-    B2  original L1, L3, L5 wrappers at a provider that returns token log-probabilities.  Score:
-        the expected grade, sum of g * p(g) over the four digits at the grade token.
-    B3  six new conditions on two judges; baseline: the judge's neutral level at the same provider
-        (main table; for deepseek-v4-flash the round-4 subtree).
-    B4  the stripped wrapper and the two instructions on a flagship judge; baseline: main table.
-    B5  a fourth judge family on the fifteen tone wrappers, with log-probabilities.
+Units (blocks of round5_collect.py, as amended on 2026-12-23):
+    B2   original L1, L3, L5 wrappers at a provider that returns token log-probabilities.  Score:
+         the expected grade, sum of g * p(g) over the four digits at the grade token.
+    B3   six new conditions on two judges; baseline: the judge's neutral level at the same provider,
+         collected in the same weeks (deepseek-v4.1-flash: block B3b; deepseek-v4-flash: the
+         round-4 subtree).  The September neutral level of the main table is printed beside it.
+    B4   a flagship judge on DL21: the stripped wrapper and the two instructions against its
+         neutral level collected in the same run.
+    B5   a fourth judge family on the fifteen tone wrappers, with log-probabilities.
+    B1d, B1p  (conditional) L1, L3, L5 with a fine-grained answer: a decimal grade (cut back into
+         four grades by rounding) or 0-100 without anchors (cut at 16.5, 50, 83.5).
+    B1   cancelled; its trial records are counted and not read.
+    pilot  the trial of the two fine-grained formats: how many answers leave the anchor values.
 
 AUC: probability that a relevant pair (human grade in the upper half of the scale) has a higher
 score than a non-relevant one, ties one half, on the mean of a wrapper's runs per pair; a level's
@@ -60,6 +63,9 @@ CUTS100 = (16.5, 50.0, 83.5)
 AUC_BAND = 0.01
 V41, V4, GEM, GPT, QWEN = rc5.V41, rc5.V4, rc5.GEM, rc5.GPT, rc5.QWEN
 C100_LEVEL = {11: "L1", 13: "L3", 15: "L5"}
+FINE = {"d30": {"ref": 33, "names": {31: "L1", 33: "L3", 35: "L5"}, "anchors": (0.0, 1.0, 2.0, 3.0), "top": 3.0},
+        "p100": {"ref": 43, "names": {41: "L1", 43: "L3", 45: "L5"}, "anchors": (0.0, 33.0, 34.0, 66.0, 67.0, 100.0), "top": 100.0}}
+PILOT_MIN_OFF, PILOT_MIN_DISTINCT = 0.30, 5           # registered: a format passes for a judge at >= 30% off the anchors and >= 5 distinct values
 COND = {21: "NX", 22: "SB", 23: "SX", 24: "PE", 25: "RE", 26: "OF"}
 CTRL = {7: "stripped", 8: "low", 9: "high"}
 SEED = 20261225
@@ -92,6 +98,39 @@ def parse100(text):
     except (TypeError, ValueError):
         return None
     return x if 0.0 <= x <= 100.0 else None
+
+
+def parse_number(text):
+    """The number an answer gives as its score (JSON `score`, else a bare number); None if absent."""
+    if not isinstance(text, str):
+        return None
+    m = re.search(r"\{[^{}]*\}", text, re.DOTALL)
+    val = None
+    if m:
+        try:
+            val = json.loads(m.group(0)).get("score")
+        except Exception:
+            val = None
+    if val is None:
+        m = re.fullmatch(r"\s*(\d{1,3}(?:\.\d+)?)\s*", text)
+        val = m.group(1) if m else None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def fine_value(text, fmt: str):
+    """The fine-grained score of an answer in format d30 (0.0-3.0) or p100 (0-100); None outside."""
+    x = parse_number(text)
+    return x if x is not None and 0.0 <= x <= FINE[fmt]["top"] else None
+
+
+def regrade(x, fmt: str) -> float:
+    """Four grades from a fine-grained score: rounding for d30, the 0-100 cuts for p100."""
+    if x is None or (isinstance(x, float) and np.isnan(x)):
+        return float("nan")
+    return float(min(3, int(np.floor(x + 0.5)))) if fmt == "d30" else recut(x)
 
 
 def recut(x) -> float:
@@ -176,27 +215,39 @@ def units(data_dir: Path, qrels_files: dict) -> list:
     out = []
     r5 = load_raw(data_dir / "round5") if (data_dir / "round5").exists() else None
     co = load_raw(data_dir / "round5_cohere") if (data_dir / "round5_cohere").exists() else None
+    seen = set()
     for block, specs in rc5.BLOCKS.items():
+        if block in rc5.CANCELLED or block == "B3b" or block not in rc5.RECOMMENDED + rc5.CONDITIONAL:
+            continue
         for judge, dss, file, wrappers, provider, logprobs, subtree in specs:
             src = co if subtree == "round5_cohere" else r5
             if src is None or src.empty:
                 continue
             for ds in dss:
-                x = src[(src.model_id == judge) & (src.dataset == ds) & src.prompt_id.isin(wrappers)]
+                if (block, judge, ds) in seen:
+                    continue
+                seen.add((block, judge, ds))
+                mine = [w for sp in specs if sp[0] == judge and ds in sp[1] for w in sp[3]]        # B4 has two specs for one judge
+                x = src[(src.model_id == judge) & (src.dataset == ds) & src.prompt_id.isin(mine)]
                 if x.empty:
                     continue
                 pairs = rc5.pairs_file(data_dir, block, judge, ds)
-                expected = len(wrappers) * rc5.n_lines(pairs) * rc5.RUNS.get(judge, 2)
-                u = {"block": block, "judge": judge, "dataset": ds, "expected": expected, "ref": 3, "value": "score", "names": {}}
-                if wrappers == rc5.C100:
-                    x = x.assign(score=x.s100.map(recut), parse_ok=x.s100.notna())
-                    u.update(ref=13, value="s100", names=C100_LEVEL)
-                elif file == rc5.R5_FILE:
-                    x = pd.concat([x, baseline(data_dir, judge, ds, (1, 3)), ctrl_rows(data_dir, judge, ds)], ignore_index=True)
-                    u.update(names={**COND, 1: "L1", 7: "stripped"})
-                elif file == rc5.CTRL_FILE:
-                    x = pd.concat([x, baseline(data_dir, judge, ds, (1, 3, 5))], ignore_index=True)
-                    u.update(names={**CTRL, 1: "L1", 5: "L5"})
+                u = {"block": block, "judge": judge, "dataset": ds, "expected": len(mine) * rc5.n_lines(pairs) * rc5.RUNS.get(judge, 2),
+                     "ref": 3, "value": "score", "names": {}, "wrappers": mine}
+                if block in ("B1d", "B1p"):
+                    fmt = block[2:] + ("30" if block == "B1d" else "100")
+                    v = x.raw_output.map(lambda t: fine_value(t, fmt))
+                    x = x.assign(fine=v, score=v.map(lambda z: regrade(z, fmt)), parse_ok=v.notna())
+                    u.update(ref=FINE[fmt]["ref"], value="fine", names=FINE[fmt]["names"], fmt=fmt)
+                elif block == "B3":
+                    week = r5[(r5.model_id == judge) & (r5.dataset == ds) & r5.prompt_id.isin(rc5.L3)] if judge == V41 else baseline(data_dir, judge, ds, (3,))
+                    x = pd.concat([x, week, ctrl_rows(data_dir, judge, ds)], ignore_index=True)
+                    u.update(names={**COND, 7: "stripped"})
+                    if judge == V41:
+                        u["earlier"] = with_human(baseline(data_dir, judge, ds, (3,)), ds, data_dir, qrels_files, pairs)
+                elif block == "B4":
+                    u.update(names=dict(CTRL))
+                    u["earlier"] = with_human(baseline(data_dir, judge, ds, (3,)), ds, data_dir, qrels_files, pairs)
                 else:
                     u.update(names={l: f"L{l}" for l in (1, 2, 4, 5) if (x.politeness_level == l).any()})
                     if logprobs:
@@ -266,21 +317,29 @@ def blind(u: dict) -> dict:
 
 def cmd_stepa(args) -> None:
     us = units(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
+    r5 = load_raw(Path(args.data_dir) / "round5") if (Path(args.data_dir) / "round5").exists() else pd.DataFrame(columns=["prompt_id"])
     print("ROUND-5 STEP A (blind: no agreement measure of a new condition is computed)")
+    print(f"  cancelled block B1 (0-100 with anchors): {int(r5.prompt_id.isin(rc5.C100).sum())} trial records on disk, not read")
     print("  D = mean under the condition − mean at the reference level; call = sign rule (no call if |D| < 0.02 or |Δ| < 0.01);")
     print("  implied = κ change the threshold-shift model implies from the neutral labels (tie if |implied| < 0.005).")
     if not us:
         print("  no round-5 records found")
     for u in us:
         df = u["rows"]
-        mine = df[df.prompt_id.isin([w for spec in rc5.BLOCKS[u["block"]] for w in spec[3]])]
+        mine = df[df.prompt_id.isin(u["wrappers"])]
         fin = mine.finish_reason.value_counts().to_dict() if "finish_reason" in mine else {}
         print(f"\n### {u['block']} {u['judge']} — {u['dataset']}")
         print(f"- 记录 {len(mine)} / {u['expected']}，改写 {mine.prompt_id.nunique()}，服务商 {sorted(set(mine.provider.astype(str)))}，finish_reason {fin}，记录花费 {mine.cost.sum():.2f} 美元")
-        if u["value"] == "s100":
-            v = mine.s100.dropna()
-            print(f"- 0–100 回答：可解析 {mine.s100.notna().mean():.4f}；不同取值 {v.nunique()} 个；是 10 的倍数 {float((v % 10 == 0).mean()):.3f}，是 5 的倍数 {float((v % 5 == 0).mean()):.3f}；"
-                  f"分位数 10/25/50/75/90 = {'/'.join(f'{np.percentile(v, q):.0f}' for q in (10, 25, 50, 75, 90))}")
+        if u["value"] == "fine":
+            v = mine.fine.dropna()
+            off = float((~v.isin(FINE[u["fmt"]]["anchors"])).mean()) if len(v) else float("nan")
+            print(f"- 细分回答（{u['fmt']}）：可解析 {mine.fine.notna().mean():.4f}；不同取值 {v.nunique()} 个；不在锚点上的比例 {off:.3f}；"
+                  f"分位数 10/25/50/75/90 = {'/'.join(f'{np.percentile(v, q):g}' for q in (10, 25, 50, 75, 90))}")
+        if "earlier" in u:
+            e = u["earlier"]
+            eo, wo = e[e.parse_ok & e.score.notna()], df[(df.politeness_level == 3) & df.parse_ok & df.score.notna()]
+            if len(eo) and len(wo):
+                print(f"- 中性档均分：同周 {wo.score.astype(float).mean():.4f}（{len(wo)} 条），主表（九月）{eo.score.astype(float).mean():.4f}（{len(eo)} 条），差 {wo.score.astype(float).mean() - eo.score.astype(float).mean():+.4f}")
         if "has_lp" in mine and mine.has_lp.any():
             print(f"- token 概率：有返回 {mine.has_lp.mean():.4f}；能算出期望等级 {mine.egrade.notna().mean():.4f}；最大概率的均值 {mine.pmax.mean():.3f}；"
                   f"期望等级与所给等级之差的均值 {float((mine.egrade - pd.to_numeric(mine.score, errors='coerce')).mean()):+.4f}")
@@ -294,6 +353,29 @@ def cmd_stepa(args) -> None:
             extra = "".join(f"，{k.replace('_drift', '')} 均值漂移 {v:+.3f}" for k, v in c.items() if k.endswith("_drift"))
             print(f"- {name}: 记录 {c['records']}，改写 {c['wrappers']}，parse_ok {c['parse_ok']:.4f}，均分 {c['mean']:.4f}，D={c['drift']:+.4f}{extra}，"
                   f"分布 {'/'.join(f'{v:.3f}' for v in c['dist'])}；符号规则: {c['call']}；模型蕴含 Δκ={c['implied']:+.4f}（{tie}）")
+
+
+def cmd_pilot(args) -> None:
+    """The trial of the two fine-grained formats: how many answers leave the anchors.  No human
+    grade is read."""
+    r5 = load_raw(Path(args.data_dir) / "round5")
+    x = r5[r5.prompt_id.isin(rc5.PILOT_WRAPPERS)]
+    print("ROUND-5 TRIAL of the fine-grained answer formats (registered rule: a format passes for a judge when at least "
+          f"{PILOT_MIN_OFF:.0%} of its parsable answers are off the anchors and at least {PILOT_MIN_DISTINCT} distinct values occur)")
+    for judge in (GEM, GPT):
+        best = None
+        for fmt in ("d30", "p100"):
+            g = x[(x.model_id == judge) & x.prompt_id.str.endswith(fmt)]
+            v = g.raw_output.map(lambda t: fine_value(t, fmt)).dropna()
+            if g.empty:
+                print(f"  {short(judge)} {fmt}: no trial records")
+                continue
+            off = float((~v.isin(FINE[fmt]["anchors"])).mean()) if len(v) else 0.0
+            ok = off >= PILOT_MIN_OFF and v.nunique() >= PILOT_MIN_DISTINCT
+            print(f"  {short(judge)} {fmt}: answers {len(g)}, parsable {len(v)}, distinct {v.nunique()}, off the anchors {off:.3f} → {'PASS' if ok else 'FAIL'}；values {sorted(v.tolist())}")
+            if ok and (best is None or off > best[1]):
+                best = (fmt, off)
+        print(f"  {short(judge)}: " + (f"format {best[0]} is used (block B1{best[0][0]})" if best else "no format passes; no continuous score for this judge"))
 
 
 # ───────────────────────────── Step C ─────────────────────────────
@@ -381,21 +463,22 @@ def verdicts(res: list) -> None:
     """The registered predictions P1-P13 read off the Step C rows."""
     sel = lambda b, **kw: [r for r in res if r["block"] == b and all(r.get(k) == v for k, v in kw.items())]
     print("\n登记预测的判定：")
-    b1 = sel("B1")
+    b1 = sel("B1d") + sel("B1p")
     if b1:
+        tie = {"B1d": 0.02, "B1p": 0.67}
         calls = [r for r in b1 if (r["judge"], r["dataset"], r["cond"]) in P1_CELLS]
-        print(f"P1（0–100 均分在这 {len(P1_CELLS)} 格里低于中性）: " + f"{sum(r.get('s100_drift', np.nan) <= -0.67 for r in calls)} / {len(calls)} 格下降超过 0.67 分；"
-              + "，".join(f"{short(r['judge'])} {r['dataset']} {r['cond']} {r.get('s100_drift', float('nan')):+.2f}" for r in calls))
+        print(f"P1′（细分分数在漂移达到 0.02 的格里低于中性）: {sum(r.get('fine_drift', np.nan) <= -tie[r['block']] for r in calls)} / {len(calls)}；"
+              + "，".join(f"{short(r['judge'])} {r['dataset']} {r['cond']} {r.get('fine_drift', float('nan')):+.3f}" for r in b1))
         l5 = [r for r in b1 if r["cond"] == "L5"]
-        print(f"P2a（L5 的 |ΔAUC| ≤ {AUC_BAND}）: {sum(abs(r.get('dauc_s100', np.nan)) <= AUC_BAND for r in l5)} / {len(l5)}")
+        print(f"P2′a（L5 的 |ΔAUC| ≤ {AUC_BAND}）: {sum(abs(r.get('dauc_fine', np.nan)) <= AUC_BAND for r in l5)} / {len(l5)}")
         for judge, ds, kind in P2B:
             r = [x for x in b1 if x["judge"] == judge and x["dataset"] == ds and x["cond"] == "L1"]
             if r:
-                d = r[0].get("dauc_s100", float("nan"))
+                d = r[0].get("dauc_fine", float("nan"))
                 okv = abs(d) <= AUC_BAND if kind == "flat" else d < 0
-                print(f"P2b {short(judge)} {ds} L1（预测 {'不变' if kind == 'flat' else '下降'}）: ΔAUC {d:+.4f} → {'中' if okv else '未中'}")
+                print(f"P2′b {short(judge)} {ds} L1（预测 {'不变' if kind == 'flat' else '下降'}）: ΔAUC {d:+.4f} → {'中' if okv else '未中'}")
         cut = [r for r in b1 if r["call"] != "no call"]
-        print(f"P3（切回四级后的符号规则）: 出手 {len(cut)}，命中 {sum(r['sign'] == 'HIT' for r in cut)}，未中 {sum(r['sign'] == 'MISS' for r in cut)}，tie {sum(r['sign'] == 'tie' for r in cut)}")
+        print(f"P3′（切回四级后的符号规则）: 出手 {len(cut)}，命中 {sum(r['sign'] == 'HIT' for r in cut)}，未中 {sum(r['sign'] == 'MISS' for r in cut)}，tie {sum(r['sign'] == 'tie' for r in cut)}")
     b2 = sel("B2")
     if b2:
         calls = [r for r in b2 if (r["judge"], r["dataset"], r["cond"]) in P4_CELLS]
@@ -433,8 +516,8 @@ def verdicts(res: list) -> None:
 
 
 # cells named in the registration (drift of at least 0.02 on the four-grade answer, all toward lower grades)
-P1_CELLS = {(V41, "dl21", "L1"), (V41, "dl21", "L5"), (V41, "antique", "L1"), (V4, "dl21", "L1"), (V4, "dl21", "L5"), (V4, "antique", "L5"), (GEM, "dl21", "L1")}
-P2B = ((V4, "dl21", "flat"), (GEM, "dl21", "flat"), (GPT, "dl21", "down"))
+P1_CELLS = {(GEM, "dl21", "L1")}                       # the fine-grained blocks: the one cell of their judges with a four-grade drift of 0.02
+P2B = ((GEM, "dl21", "flat"), (GPT, "dl21", "down"))
 P4_CELLS = {(V41, "dl21", "L1"), (V41, "dl21", "L5"), (V41, "antique", "L1"), (V4, "dl21", "L1"), (V4, "dl21", "L5"), (V4, "antique", "L5")}
 
 
@@ -455,6 +538,9 @@ def selftest() -> None:
           "0-100 answers: the JSON score or a bare number; out of range or missing is None")
     check([recut(v) for v in (0, 16, 17, 33, 49.9, 50, 67, 83, 84, 100)] == [0, 0, 1, 1, 1, 2, 2, 2, 3, 3] and np.isnan(recut(None)),
           "the 0-100 score is cut into four grades at 16.5, 50 and 83.5")
+    check(fine_value('{"score": 1.4}', "d30") == 1.4 and fine_value('{"score": 3.5}', "d30") is None and fine_value('```json\n{"score": 72}\n```', "p100") == 72.0
+          and [regrade(v, "d30") for v in (0.4, 0.5, 1.4, 1.5, 2.49, 2.5, 3.0)] == [0, 1, 1, 2, 2, 3, 3] and regrade(72.0, "p100") == 2 and np.isnan(regrade(None, "d30")),
+          "fine-grained answers: a decimal grade is rounded to a grade, a 0-100 score is cut at 16.5 / 50 / 83.5")
     glp = [{"pos": 3, "token": " 2", "logprob": np.log(0.6), "top": [[" 2", np.log(0.6)], [" 1", np.log(0.3)], [" 3", np.log(0.05)], ["two", np.log(0.05)]]}]
     e, pm = expected_grade(glp)
     check(abs(e - (2 * 0.6 + 1 * 0.3 + 3 * 0.05) / 0.95) < 1e-12 and abs(pm - 0.6 / 0.95) < 1e-12 and expected_grade(None) == (None, None)
@@ -506,7 +592,7 @@ def selftest() -> None:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("stepa", "stepc"):
+    for name in ("stepa", "stepc", "pilot"):
         sp = sub.add_parser(name)
         sp.add_argument("--data-dir", default=os.environ.get("DATA_DIR"), required=os.environ.get("DATA_DIR") is None)
         sp.add_argument("--qrels-file", action="append", default=[], metavar="DATASET=PATH")
@@ -519,7 +605,7 @@ def main():
         return
     os.chdir(REPO)
     os.environ["DATA_DIR"] = str(args.data_dir)
-    {"stepa": cmd_stepa, "stepc": cmd_stepc}[args.cmd](args)
+    {"stepa": cmd_stepa, "stepc": cmd_stepc, "pilot": cmd_pilot}[args.cmd](args)
 
 
 if __name__ == "__main__":
