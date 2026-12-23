@@ -454,9 +454,45 @@ def cmd_stepc(args) -> None:
             res.append(row)
             print(f"- {name}: D={c['drift']:+.4f}  κ={kap[code]:.4f}  dk={dk:+.4f} ({obs})  符号规则 {c['call']} → {sign}；模型蕴含 {c['implied']:+.4f}，差 {dk - c['implied']:+.4f}；{txt}")
     verdicts(res)
+    prov = provider_report(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
     if args.json:
-        Path(args.json).write_text(json.dumps(res, indent=1, default=float), encoding="utf-8")
+        Path(args.json).write_text(json.dumps({"cells": res, "providers": prov}, indent=1, default=float), encoding="utf-8")
         print(f"\nwrote {args.json}")
+
+
+def provider_report(data_dir: Path, qrels_files: dict) -> list:
+    """Report only (no prediction): the two DeepSeek judges at two providers in the same weeks.
+    Cohere: block B2.  SiliconFlow: the round-4 subtree for deepseek-v4-flash (L1, L3, L5), block
+    B3b for deepseek-v4.1-flash (L3)."""
+    out = []
+    co_dir, r5_dir = data_dir / "round5_cohere", data_dir / "round5"
+    if not co_dir.exists():
+        return out
+    co = load_raw(co_dir)
+    r5 = load_raw(r5_dir) if r5_dir.exists() else co.iloc[0:0]
+    print("\n两个服务商（只报告，无预测）：Cohere 对 SiliconFlow，同一批 pair、同样的包装")
+    for judge in (V41, V4):
+        for ds in ("dl21", "antique"):
+            pairs = rc5.pairs_file(data_dir, "B2", judge, ds)
+            a = co[(co.model_id == judge) & (co.dataset == ds)]
+            b = baseline(data_dir, judge, ds, (1, 3, 5)) if judge == V4 else r5[(r5.model_id == judge) & (r5.dataset == ds) & r5.prompt_id.isin(rc5.L3)]
+            if a.empty or b.empty:
+                continue
+            a, b = with_human(a, ds, data_dir, qrels_files, pairs), with_human(b, ds, data_dir, qrels_files, pairs)
+            ka, kb = r3.variant_kappas(a), r3.variant_kappas(b)
+            for lvl in sorted(set(a.politeness_level) & set(b.politeness_level)):
+                x, y = a[a.politeness_level == lvl], b[b.politeness_level == lvl]
+                xo, yo = x[x.parse_ok & x.score.notna()], y[y.parse_ok & y.score.notna()]
+                m = xo.merge(yo, on=["prompt_id", "qid", "docid", "run"], suffixes=("", "_b"))
+                ids = sorted(set(x.prompt_id) & set(y.prompt_id))
+                row = {"judge": judge, "dataset": ds, "level": int(lvl), "mean_cohere": float(xo.score.astype(float).mean()), "mean_sf": float(yo.score.astype(float).mean()),
+                       "kappa_cohere": float(np.mean([ka[p] for p in ids])), "kappa_sf": float(np.mean([kb[p] for p in ids])),
+                       "auc_cohere": level_auc(x, "score")[int(lvl)]["auc"], "auc_sf": level_auc(y, "score")[int(lvl)]["auc"],
+                       "same_score": float((m.score.astype(float) == m.score_b.astype(float)).mean()) if len(m) else float("nan"), "n": int(len(m))}
+                out.append(row)
+                print(f"- {short(judge)} {ds} L{lvl}: 均分 {row['mean_cohere']:.4f} / {row['mean_sf']:.4f}（差 {row['mean_cohere'] - row['mean_sf']:+.4f}）  κ {row['kappa_cohere']:.4f} / {row['kappa_sf']:.4f}  "
+                      f"AUC {row['auc_cohere']:.4f} / {row['auc_sf']:.4f}  同一记录键上分数相同 {row['same_score']:.4f}（{row['n']} 条）")
+    return out
 
 
 def verdicts(res: list) -> None:
