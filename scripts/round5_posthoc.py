@@ -30,6 +30,16 @@ seed), so the n = 200 rows reproduce the registered output.
                  less well, or better).
     [S] settings The relevant-set ratio of every setting of every knob on all pairs of a unit
                  (what round5_adjust reports as the reach, setting by setting).
+    [K] calibration  A two-parameter calibration of the expected grade, P(relevant) = logistic(a s + b),
+                 fitted on the same labelled pairs as the cut, under the same splits and needs.  Two
+                 uses: "at 0.5" marks a pair relevant when its calibrated probability is at least one
+                 half (the rule that minimises the error rate; it does not look at the need), and
+                 "by the need" picks the cut on the pairs to be scored from their calibrated
+                 probabilities (as many pairs as the probabilities add up to; the strictest cut
+                 whose expected recall reaches 0.90; the loosest cut whose expected precision holds
+                 0.80), which needs their scores but no label of theirs.  Picking the cut on the
+                 LABELLED pairs after calibrating is not a third use: a monotone calibration leaves
+                 the order of the labelled pairs as it was, so it picks the cut of knob E1.
 
     python scripts/round5_posthoc.py run --data-dir $DATA_DIR [--json OUT] [--reps 500] [--sections LP]
     python scripts/round5_posthoc.py selftest
@@ -293,6 +303,98 @@ def units_at_cut(data_dir: Path, qrels: dict, cut: int) -> dict:
     return {u["label"]: (list(widest(u)["ids"]), widest(u)["R"]) for u in us}
 
 
+# ───────────────────────────── [K] calibration ─────────────────────────────
+
+C50, CNEED = "calibrated, at 0.5", "calibrated, by the need"
+
+
+def fit_logistic(s: np.ndarray, y: np.ndarray, ridge: float = 1e-4, iters: int = 60) -> tuple:
+    """(a, b) of P(y = 1) = 1 / (1 + exp(-(a s + b))) by Newton steps; y may be a rate in [0, 1].
+    The small ridge on the slope keeps the fit finite when the labelled pairs are separable."""
+    m, sd = float(np.mean(s)), float(np.std(s)) or 1.0
+    z = (s - m) / sd
+    X = np.column_stack([z, np.ones_like(z)])
+    w = np.zeros(2)
+    R = np.diag([ridge * len(s), 0.0])
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-np.clip(X @ w, -30, 30)))
+        g = X.T @ (p - y) + R @ w
+        H = X.T @ (X * (p * (1 - p))[:, None]) + R + 1e-9 * np.eye(2)
+        step = np.linalg.solve(H, g)
+        w = w - step
+        if np.max(np.abs(step)) < 1e-9:
+            break
+    return float(w[0] / sd), float(w[1] - w[0] * m / sd)
+
+
+def cut_from_probabilities(s: np.ndarray, p: np.ndarray, need: str) -> float:
+    """The cut on the pairs to be scored, chosen from their calibrated probabilities alone."""
+    o = np.argsort(-s, kind="stable")
+    ss, pp = s[o], p[o]
+    n = len(ss)
+    k = np.array([0] + [i for i in range(1, n) if ss[i - 1] > ss[i]] + [n])
+    cuts = np.array([np.inf] + [(ss[i - 1] + ss[i]) / 2 for i in k[1:-1]] + [-np.inf])
+    cum = np.concatenate([[0.0], np.cumsum(pp)])[k]
+    total = pp.sum()
+    if need in ("align", "same"):
+        return float(cuts[int(np.argmin(np.abs(k - total)))])
+    if need == "recall":
+        return float(cuts[np.flatnonzero(cum / total >= adj.TARGET_RECALL - 1e-12)[0]])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        prec = np.where(k > 0, cum / np.maximum(k, 1), -1.0)
+    ok = np.flatnonzero(prec >= adj.TARGET_PRECISION)
+    return float(cuts[ok[-1]]) if len(ok) else float(cuts[1] if n else np.inf)
+
+
+def calibration(u: dict, need: str, reps: int = adj.REPS, pos=None, n_labels=adj.N_LABELS) -> list:
+    """Rows as in `paired`, for the two uses of the calibration against the cut on the expected grade (E1)."""
+    pos = u["pos"] if pos is None else pos
+    sp = adj.splits(u["qid"], reps, adj.SEED)
+    s = u["knobs"][E1]["score"]
+    rows = []
+    for n in n_labels:
+        acc = {k: [] for k in ("none", "tone", E1, C50, CNEED)}
+        slope = []
+        for pool, ev in sp:
+            cal = pool[:n]
+            if pos[cal].sum() <= 0 or pos[ev].sum() <= 0:
+                continue
+            for k in ("none", "tone", E1):
+                if k in u["knobs"]:
+                    acc[k].append(adj.confusion(decide(u["knobs"][k], choose(u["knobs"][k], cal, pos, need), ev), pos[ev]))
+            a, b = fit_logistic(s[cal], pos[cal])
+            slope.append(a)
+            pe = 1 / (1 + np.exp(-np.clip(a * s[ev] + b, -30, 30)))
+            acc[C50].append(adj.confusion((pe >= 0.5).astype(float), pos[ev]))
+            acc[CNEED].append(adj.confusion((s[ev] >= cut_from_probabilities(s[ev], pe, need)).astype(float), pos[ev]))
+        arr = {k: np.array([[float(x) for x in r] for r in v]) for k, v in acc.items() if v}
+        m = {k: misses(a_, need) for k, a_ in arr.items()}
+        for k in arr:
+            row = {"unit": u["label"], "need": need, "n": n, "knob": k, "splits": int(len(arr[k])), "miss": q3(m[k]), "ratio": q3(arr[k][:, 0]), "recall": q3(arr[k][:, 1]), "precision": q3(arr[k][:, 2]),
+                   "worse_than_neutral": float((m[k] > m["none"] + 1e-12).mean()), "slope_positive": float(np.mean(np.array(slope) > 0))}
+            if k in (C50, CNEED):
+                d = m[k] - m[E1]                                           # positive: the cut on the expected grade is closer
+                row.update(diff=q3(d), e1_closer=float((d > 1e-12).mean()), this_closer=float((d < -1e-12).mean()),
+                           reading=verdict(float(np.quantile(d, 0.05)), float(np.quantile(d, 0.95)), k, E1))
+            rows.append(row)
+    return rows
+
+
+def print_calibration(rows: list) -> None:
+    for (unit, need) in dict.fromkeys((r["unit"], r["need"]) for r in rows):
+        head = {"align": "|ratio - 1|", "same": "|ratio - 1|", "recall": "recall", "precision": "precision"}[need]
+        other = {"align": "precision", "same": "ratio", "recall": "precision", "precision": "recall"}[need]
+        print(f"\n== {unit}  need {need} (median [5%, 95%]; against the cut on the expected grade on the same splits)")
+        for r in rows:
+            if (r["unit"], r["need"]) != (unit, need):
+                continue
+            main = r["miss"] if need in ("align", "same") else r[need]
+            line = f"   n={r['n']:<3} {short_knob(r['knob']):<24} {head} {main[0]:.3f} [{main[1]:.3f}, {main[2]:.3f}]  {other} {r[other][0]:.3f}  worse than neutral {r['worse_than_neutral']:.2f}"
+            if "diff" in r:
+                line += f"   distance minus that of the cut {r['diff'][0]:+.3f} [{r['diff'][1]:+.3f}, {r['diff'][2]:+.3f}]  -> {r['reading']}"
+            print(line)
+
+
 # ───────────────────────────── [S] settings ─────────────────────────────
 
 def settings(u: dict, pos=None) -> dict:
@@ -319,7 +421,7 @@ def cmd_run(args) -> None:
     qrels = dict(x.split("=", 1) for x in args.qrels_file)
     units, pairs = adj.units_r5(Path(args.data_dir), qrels)
     same = adj.same_units(pairs)
-    out = {"ladder": [], "paired": [], "needs": [], "roc": [], "same_needs": [], "settings": [], "cuts": []}
+    out = {"ladder": [], "paired": [], "needs": [], "roc": [], "same_needs": [], "settings": [], "cuts": [], "calibration": []}
     print("ROUND 5, POST HOC (not registered): where the spread comes from, paired comparisons, distance from the needs, operating points")
     print("\n[L] the setting chosen with more and more information, always scored on the same held-out halves (median [5%, 95%] of the distance from the need)")
     slow = "L" in args.sections
@@ -380,6 +482,19 @@ def cmd_run(args) -> None:
                 mark = lambda k: f"{v['off_at_cut'][k]:+.3f}" + ("" if v["readable_at_cut"][k] else "?")
                 print(f"      {c:<3} area {v['d_area']:+.4f} = slide {v['slide']:+.4f} + off {v['off']:+.4f}{'' if all(v['readable_at_cut']) else ' (?)'};  off at the cuts {mark(0)} / {mark(1)} / {mark(2)};"
                       f"  false-positive rates {v['fpr'][0]:.2f} / {v['fpr'][1]:.2f} / {v['fpr'][2]:.2f}")
+    print("\n[K] a two-parameter calibration of the expected grade, used two ways, against the cut on the expected grade (same splits, same labels, same needs)")
+    for u in units:
+        if f", {adj.ASIDE} " in u["label"] or E1 not in u["knobs"]:
+            continue
+        for need in adj.NEEDS:
+            rows = calibration(u, need, args.reps)
+            out["calibration"] += rows
+            print_calibration(rows)
+    for u in same:
+        if E1 in u["knobs"]:
+            rows = calibration(u, "same", args.reps, u["pos"])
+            out["calibration"] += rows
+            print_calibration(rows)
     print("\n[S] the settings of every knob on all pairs (relevant-set ratio): in the JSON output")
     out["settings"] = [settings(u) for u in units if f", {adj.ASIDE} " not in u["label"]] + [settings(u, u["pos"]) for u in same]
     for s in out["settings"]:
@@ -447,6 +562,28 @@ def cmd_selftest(args) -> None:
     tc = three_cuts(u, {1: (ids, cutR((0.9, 0.4))), 2: (ids, cutR((1.7, 0.9))), 3: (ids, cutR((2.4, 2.9)))})["conditions"]
     check(abs(polygon_area([0.5], [0.5]) - 0.5) < 1e-12 and abs(segment(np.array([0.0, 0.1, 0.5, 1.0]), 0.2) - 0.1) < 1e-12 and segment(np.array([0.0, 0.1, 0.5, 1.0]), 0.7, np.array([0.0, 0.6, 1.0, 1.0])) == 0.0 and all(tc["BU"]["readable_at_cut"]) and abs(tc["BU"]["off"]) < 0.01 and tc["BU"]["slide"] < -0.01 and tc["NO"]["off"] < -0.05 and abs(tc["BU"]["d_area"] - tc["BU"]["slide"] - tc["BU"]["off"]) < 1e-12,
           f"three cuts: bunching the grades on the same order lowers the area by sliding only (slide {tc['BU']['slide']:+.3f}, off {tc['BU']['off']:+.3f}); added noise leaves the curve (off {tc['NO']['off']:+.3f})")
+    # calibration: the fit recovers a known curve; picking the cut on the labelled pairs after calibrating is the cut of E1
+    x = rng.normal(size=4000)
+    yb = (rng.random(4000) < 1 / (1 + np.exp(-(1.7 * x - 0.6)))).astype(float)
+    a, b = fit_logistic(x, yb)
+    sp1 = adj.splits(u["qid"], 30, adj.SEED)
+    same_cut = True
+    for pool, ev in sp1:
+        cal = pool[:200]
+        a1, b1 = fit_logistic(lat[cal], u["pos"][cal])
+        pc = 1 / (1 + np.exp(-(a1 * lat[cal] + b1)))
+        for need in adj.NEEDS:
+            t_raw, t_cal = adj.pick_cut(lat[cal], u["pos"][cal], need, 1.5), adj.pick_cut(pc, u["pos"][cal], need, 0.5)
+            same_cut &= a1 > 0 and np.array_equal(lat[cal] >= t_raw, pc >= t_cal)
+    kr = {(r["knob"], r["n"]): r for r in calibration(u, "align", 60, n_labels=(200,))}
+    rr = {(r["knob"], r["n"]): r for r in calibration(u, "recall", 60, n_labels=(200,))}
+    e1_reg = adj.run_unit(u, needs=("align",), reps=60, n_labels=(200,))
+    e1_reg = next(r for r in e1_reg if r["knob"] == E1)["miss"][0]
+    check(abs(a - 1.7) < 0.15 and abs(b + 0.6) < 0.1 and same_cut and abs(kr[(E1, 200)]["miss"][0] - e1_reg) < 1e-12
+          and kr[(C50, 200)]["miss"][0] < kr[("none", 200)]["miss"][0] and kr[(CNEED, 200)]["miss"][0] < kr[("none", 200)]["miss"][0] and rr[(CNEED, 200)]["recall"][0] > 0.85
+          and cut_from_probabilities(np.array([3.0, 2.0, 1.0, 0.0]), np.array([0.9, 0.8, 0.2, 0.1]), "align") == 1.5,
+          f"calibration: the fit recovers a known curve (a {a:.2f}, b {b:.2f}); after calibrating, the cut picked on the labelled pairs is the cut of E1; "
+          f"|ratio - 1| neutral {kr[('none', 200)]['miss'][0]:.3f}, at 0.5 {kr[(C50, 200)]['miss'][0]:.3f}, by the need {kr[(CNEED, 200)]['miss'][0]:.3f}, cut E1 {kr[(E1, 200)]['miss'][0]:.3f}")
     st = settings(u)["knobs"]
     rc = adj.reach(u)
     check(all(abs(min(st[k]["ratio"]) - rc[k]["ratio_min"]) < 1e-12 and abs(max(st[k]["ratio"]) - rc[k]["ratio_max"]) < 1e-12 for k in st)
