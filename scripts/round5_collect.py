@@ -188,17 +188,23 @@ def spent(recs: dict) -> float:
     return float(sum(c for _, c in recs.values()))
 
 
-def registered(blocks=()) -> str:
+def has_heading(text: str, heading: str) -> bool:
+    """True when a line of the text is the heading itself, alone or followed by a subtitle.  A
+    mention of the heading inside a sentence does not count."""
+    return any(line == heading or line.startswith(heading + " ") for line in text.splitlines())
+
+
+def registered(blocks=(), pred: str | None = None) -> str:
     """Empty if what the blocks need is registered, else what is missing."""
-    pred = (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8")
+    pred = (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8") if pred is None else pred
     need = [(REG_HEADING, R5_FILE), (AMEND_HEADING, R5B_FILE)]
     for heading, file in need:
-        if heading not in pred:
+        if not has_heading(pred, heading):
             return f"'{heading}' is not in paper/PREDICTIONS.md"
         sha = hashlib.sha256((REPO / file).read_bytes()).hexdigest()
         if sha not in pred:
             return f"the sha256 of {file} ({sha[:12]}…) is not in paper/PREDICTIONS.md"
-    if any(b in CONDITIONAL for b in blocks) and PILOT_HEADING not in pred:
+    if any(b in CONDITIONAL for b in blocks) and not has_heading(pred, PILOT_HEADING):
         return f"'{PILOT_HEADING}' is not in paper/PREDICTIONS.md (the conditional blocks wait for the recorded outcome of the trial)"
     return ""
 
@@ -443,6 +449,11 @@ def selftest() -> None:
           and all("33" not in st(nb[p], "wrapper_suffix") and "67" not in st(nb[p], "wrapper_suffix") for p in P100)
           and all(st(nb[p], "wrapper_suffix").endswith(st(m[p.rsplit("_", 1)[0]], "wrapper_suffix").replace("<0-3>", "<0.0-3.0>" if p.endswith("d30") else "<0-100>")) for p in nb),
           "the second wrapper file: same rubric, 18 new prompt_ids, tone prefixes unchanged, no intermediate anchors in the 0-100 format")
+    shas = " ".join(hashlib.sha256((REPO / f).read_bytes()).hexdigest() for f in (R5_FILE, R5B_FILE))
+    full = f"{REG_HEADING} — a\n{shas}\n{AMEND_HEADING}\n"
+    check(registered((), full) == "" and "试验结果" in registered(("B1p",), full + f'the outcome will follow under "{PILOT_HEADING}"\n') and registered(("B1p",), full + PILOT_HEADING + " — x\n") == ""
+          and REG_HEADING in registered((), full.replace(REG_HEADING + " — a", f'as said in "{REG_HEADING}"')),
+          "the gates read headings as lines of their own: a heading quoted in a sentence does not open a block")
     miss = registered()
     check(isinstance(miss, str), f"registration gate reads paper/PREDICTIONS.md (now: {'in place' if not miss else 'not in place'})")
     if os.environ.get("DATA_DIR") and (Path(os.environ["DATA_DIR"]) / "inputs").exists():

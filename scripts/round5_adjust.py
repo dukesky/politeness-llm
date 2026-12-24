@@ -327,7 +327,11 @@ def units_r5(data_dir: Path, qrels: dict) -> tuple:
     for ds in ("dl21", "antique", "dl22"):                                             # qwen3.7-plus: fifteen tone wrappers with token probabilities
         df = r5[(r5.model_id == ra.QWEN) & (r5.dataset == ds) & r5.politeness_level.between(1, 5)]
         if len(df):
-            out.append(make_unit(f"{ra.short(ra.QWEN)} | {ds} | Alibaba", tidy(H(df, ra.QWEN, ds))))
+            t = tidy(H(df, ra.QWEN, ds))
+            out.append(make_unit(f"{ra.short(ra.QWEN)} | {ds} | Alibaba", t))
+            odd = list(ra.ODD_WRAPPERS.get(ra.QWEN, ()))                               # the same unit without the odd wrapper, set beside it; not counted in the readings
+            if t.prompt_id.isin(odd).any():
+                out.append(make_unit(f"{ra.short(ra.QWEN)} | {ds} | Alibaba, {ASIDE} {', '.join(odd)}", t[~t.prompt_id.isin(odd)]))
     for j in (ra.V4, ra.V41):
         for ds in ("dl21", "antique"):
             a = co[(co.model_id == j) & (co.dataset == ds)]                            # Cohere: L1, L3, L5 with token probabilities
@@ -373,9 +377,15 @@ def units_local(data_dir: Path, qrels: dict) -> list:
 
 # ───────────────────────────── commands ─────────────────────────────
 
-def registered(heading: str) -> bool:
+def has_heading(text: str, heading: str) -> bool:
+    """True when a line of the text is the heading itself, alone or followed by a subtitle.  A
+    mention of the heading inside a sentence does not count."""
+    return any(line == heading or line.startswith(heading + " ") for line in text.splitlines())
+
+
+def registered(heading: str, text: str | None = None) -> bool:
     fp = REPO / "paper" / "PREDICTIONS.md"
-    return fp.exists() and heading in fp.read_text(encoding="utf-8")
+    return has_heading(fp.read_text(encoding="utf-8") if text is None and fp.exists() else (text or ""), heading)
 
 
 def run_all(units: list, args) -> list:
@@ -456,14 +466,19 @@ def row(res: list, unit: str, need: str, knob: str, n: int = 200):
     return None
 
 
-E1, TONE_KNOB = "cut E1 (expected grade, one call)", "tone"
+E1, TONE_KNOB, ASIDE = "cut E1 (expected grade, one call)", "tone", "without"
 A1_BOUND = {"antique": 0.10, "other": 0.20}
 A4_BAND, A5_OFF = 0.03, 0.05
 
 
 def verdicts(res: list, same: list) -> None:
     """The registered readings of the third question (A1-A5), on the units with token probabilities."""
-    lp = [u["unit"] for u in res if any(r["knob"] == E1 for r in u["rows"])]
+    lp = [u["unit"] for u in res if any(r["knob"] == E1 for r in u["rows"]) and f", {ASIDE} " not in u["unit"]]
+    for u in res:                                                          # the odd wrapper: the choice of tone with and without it
+        if f", {ASIDE} " in u["unit"]:
+            m, a = row(res, u["unit"].split(f", {ASIDE} ")[0], "align", TONE_KNOB), row(res, u["unit"], "align", TONE_KNOB)
+            if m and a:
+                print(f"  sensitivity, {u['unit']}: choice of tone |ratio - 1| {m['miss'][0]:.3f} with it, {a['miss'][0]:.3f} without (not counted below)")
     print(f"\nRegistered readings, units with token probabilities: {len(lp)}")
     a1 = [(u, row(res, u, "align", E1)["miss"][0], row(res, u, "align", TONE_KNOB)["miss"][0], row(res, u, "align", "none")["miss"][0]) for u in lp if row(res, u, "align", TONE_KNOB)]
     for u, c, t, z in a1:
@@ -580,7 +595,9 @@ def cmd_selftest(args) -> None:
           f"change of provider, no human label: |ratio - 1| against the old provider as is {srows['none']['miss'][0]:.3f}, tone {srows['tone']['miss'][0]:.3f}, cut {srows['cut E1 (expected grade, one call)']['miss'][0]:.3f}")
     check(reach(u)["tone"]["ratio_min"] < reach(u)["placebo"]["ratio_min"] and reach(u)["instructions"]["ratio_max"] > reach(u)["tone"]["ratio_max"]
           and confusion(strict["knobs"]["none"]["R"], strict["pos"])[0][0] < 1 < confusion(new["knobs"]["none"]["R"], new["pos"])[0][0], "reach of the knobs on all pairs")
-    check(not registered("# no such heading") and "Round 5 Step B" in R5_HEADING, "the round-5 and round-6 commands wait for their Step B headings")
+    quoted = f'The command waits for the entry titled "{R5_HEADING}".\n  {R5_HEADING} (indented)\n{R5_HEADING}x\n'
+    check(not registered("# no such heading") and not registered(R5_HEADING, quoted) and registered(R5_HEADING, quoted + R5_HEADING + " — y\n") and registered(R6_HEADING, R6_HEADING),
+          "the round-5 and round-6 commands wait for their Step B headings as lines of their own; a heading quoted in a sentence does not open them")
     print(f"selftest: {n_ok[0]} checks passed")
 
 

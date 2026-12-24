@@ -424,6 +424,8 @@ def selftest() -> None:
     check(abs(wrapper_sd(cell) - rp.noise_floor(v5)["sd_within"]) < 1e-9 and
           abs(z_score(0.02, [0.0, 0.01, 0.02, 0.03, 0.04], 0.01) - 0.02 / np.sqrt(0.00025 + 0.0001 * 2 / 3)) < 1e-12,
           "wrapper s.d. equals the noise floor of round3_pairs on the same frame; z uses both components")
+    h = rc.STEP_B_HEADING
+    check(not rc.has_heading(f'see "{h}" below\n', h) and rc.has_heading(f"{h} — x\n", h), "the gate of this analysis reads the Step B heading as a line of its own, not a quotation of it")
     print(f"selftest: {n_ok} checks passed")
 
 
@@ -441,7 +443,7 @@ def main():
     if not args.data_dir:
         sys.exit("ERROR: --data-dir or $DATA_DIR is required.")
     pred = (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8")
-    if rc.STEP_B_HEADING not in pred:
+    if not rc.has_heading(pred, rc.STEP_B_HEADING):
         sys.exit(f"STOP: '{rc.STEP_B_HEADING}' is not in paper/PREDICTIONS.md. This analysis comes after Step B and Step C.")
     os.chdir(REPO)
     frames, beside = rc.load(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))

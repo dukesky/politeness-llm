@@ -255,9 +255,15 @@ def collect(judge, model_id: str, variant: dict, rubric: str, pairs: list, fp: P
 
 # ───────────────────────────── commands ─────────────────────────────
 
+def has_heading(text: str, heading: str) -> bool:
+    """True when a line of the text is the heading itself, alone or followed by a subtitle.  A
+    mention of the heading inside a sentence does not count."""
+    return any(line == heading or line.startswith(heading + " ") for line in text.splitlines())
+
+
 def registered() -> bool:
     fp = ROOT / "paper" / "PREDICTIONS.md"
-    return fp.exists() and HEADING in fp.read_text(encoding="utf-8")
+    return fp.exists() and has_heading(fp.read_text(encoding="utf-8"), HEADING)
 
 
 def check_run(model: str, ids: list, revision=REVISION, is_registered=None) -> str | None:
@@ -462,6 +468,8 @@ def cmd_selftest(args) -> None:
         check(len(df) == 90 and bool(df.has_lp.all()) and abs(x.egrade - float(expected(p[None])[0])) < 1e-9 and abs(x.pmax - p.max() / p.sum()) < 1e-9 and int(x.score) == r["score"],
               "scripts/round5_analysis.py reads the records and recovers the expected grade")
 
+    check(not has_heading(f'registered under "{HEADING}" before the run\n  {HEADING}\n', HEADING) and has_heading(f"a\n{HEADING} — b\n", HEADING),
+          "the registration heading counts only as a line of its own, not when it is quoted in a sentence")
     ok_rev = {**REVISION, MODELS[0]: "abc"}
     check("is not in paper/PREDICTIONS.md" in str(check_run(MODELS[0], TONE, ok_rev, is_registered=False))
           and "not fixed" in str(check_run(MODELS[0], TONE, {}, is_registered=True)) and all(len(REVISION[m]) == 40 for m in MODELS)

@@ -404,9 +404,15 @@ def cmd_stepa(args) -> None:
             print("- 没有对照条件的记录")
 
 
+def has_heading(text: str, heading: str) -> bool:
+    """True when a line of the text is the heading itself, alone or followed by a subtitle.  A
+    mention of the heading inside a sentence does not count."""
+    return any(line == heading or line.startswith(heading + " ") for line in text.splitlines())
+
+
 def cmd_stepc(args) -> None:
     pred = (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8")
-    if STEP_B_HEADING not in pred:
+    if not has_heading(pred, STEP_B_HEADING):
         sys.exit(f"STOP: '{STEP_B_HEADING}' is not in paper/PREDICTIONS.md. Register Step B first.")
     import round3_stepc as r3
     frames, beside = load(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
@@ -600,6 +606,9 @@ def selftest() -> None:
           "sign rule: stricter helps a lenient judge, more lenient hurts, no call without drift")
     check(c["SL"]["implied"] > TIE and c["SH"]["implied"] < -TIE and abs(c["NF"]["implied"]) < TIE,
           "the shift model implies a gain, a loss and a tie for the three conditions")
+    h = STEP_B_HEADING
+    check(not has_heading(f'It follows under the title "{h}" later.\n  {h} indented\n{h}x\n', h) and has_heading(f"text\n{h}\n", h) and has_heading(f"{h} — subtitle\r\nmore", h),
+          "a registration heading counts only as a line of its own, not when it is quoted in a sentence")
     print(f"selftest: {n_ok} checks passed")
 
 

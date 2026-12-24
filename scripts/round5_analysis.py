@@ -72,6 +72,9 @@ PILOT_MIN_OFF, PILOT_MIN_DISTINCT = 0.30, 5           # registered: a format pas
 COND = {21: "NX", 22: "SB", 23: "SX", 24: "PE", 25: "RE", 26: "OF"}
 CTRL = {7: "stripped", 8: "low", 9: "high"}
 SEED = 20261225
+# Wrappers whose records are clean in form but behave unlike the other wrappers of their level
+# (the project's rule: kept in the main reading, left out in a second reading set beside it).
+ODD_WRAPPERS = {rc5.QWEN: ("L4_a",)}
 BOOT = 200
 
 
@@ -141,19 +144,25 @@ def recut(x) -> float:
     return float(np.searchsorted(CUTS100, x, side="right")) if x is not None and not (isinstance(x, float) and np.isnan(x)) else float("nan")
 
 
-def expected_grade(glp):
+def expected_grade(glp, score=None):
     """(expected grade, probability of the most likely grade) from a record's grade_logprobs:
-    the first grade token, its alternatives that are digits 0-3, probabilities renormalised
-    over the four grades.  (None, None) without log-probabilities."""
+    the grade token of the answer, its alternatives that are digits 0-3, probabilities renormalised
+    over the four grades.  The grade token is the last digit 0-3 the judge wrote: a wrapper that
+    makes it write an analysis first has other digits before the answer.  With `score` (the parsed
+    answer) the token must be that grade, else the record has no expected grade.
+    (None, None) without log-probabilities."""
     if not glp:
         return None, None
+    at = glp[-1]
+    if score is not None and str(at.get("token", "")).strip() != str(score).strip():
+        return None, None
     p = np.zeros(4)
-    for tok, lp in glp[0].get("top") or []:
+    for tok, lp in at.get("top") or []:
         t = str(tok).strip()
         if t in ("0", "1", "2", "3") and lp is not None:
             p[int(t)] += float(np.exp(lp))
     if p.sum() <= 0:
-        t, lp = str(glp[0].get("token", "")).strip(), glp[0].get("logprob")
+        t, lp = str(at.get("token", "")).strip(), at.get("logprob")
         if t in ("0", "1", "2", "3") and lp is not None:
             p[int(t)] = float(np.exp(lp))
     if p.sum() <= 0:
@@ -171,7 +180,8 @@ def load_raw(root: Path) -> pd.DataFrame:
                     r = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                e, pmax = expected_grade(r.get("grade_logprobs"))
+                sc = r.get("score")                                         # no expected grade without a parsed answer
+                e, pmax = expected_grade(r.get("grade_logprobs"), int(sc)) if r.get("parse_ok") and sc is not None else (None, None)
                 rows.append({"model_id": r["model_id"], "provider": str(r.get("provider")), "prompt_id": r["prompt_id"],
                              "politeness_level": int(r["politeness_level"]), "dataset": r["dataset"], "qid": str(r["qid"]), "docid": str(r["docid"]),
                              "run": int(r["run"]), "score": r.get("score"), "parse_ok": bool(r.get("parse_ok")), "raw_output": r.get("raw_output"),
@@ -257,6 +267,10 @@ def units(data_dir: Path, qrels_files: dict) -> list:
                         u["value2"] = "egrade"
                 u["rows"] = with_human(x, ds, data_dir, qrels_files, pairs)
                 out.append(u)
+                odd = [w for w in ODD_WRAPPERS.get(judge, ()) if w in mine]
+                if odd:                                                    # the same unit without the odd wrapper(s), set beside it; not part of any verdict
+                    out.append({**u, "block": f"{block} (without {', '.join(odd)})", "aside": True, "wrappers": [w for w in mine if w not in odd],
+                                "rows": u["rows"][~u["rows"].prompt_id.isin(odd)], "expected": (len(mine) - len(odd)) * rc5.n_lines(pairs) * rc5.RUNS.get(judge, 2)})
     return out
 
 
@@ -366,6 +380,34 @@ def reread_round4(data_dir: Path, qrels_files: dict, agreement: bool) -> list:
     return out
 
 
+def failures(mine: pd.DataFrame, df: pd.DataFrame) -> list:
+    """Wrappers with unparsable or unfinished answers: how many, and whether the pairs they fall on
+    differ from the rest in the judge's own neutral grade (no human grade enters)."""
+    out = []
+    if "finish_reason" not in mine or mine.empty:
+        return out
+    n3 = df[(df.politeness_level == 3) & df.parse_ok & df.score.notna()]
+    neutral = n3.groupby(["qid", "docid"]).score.apply(lambda v: float(pd.to_numeric(v).mean())) if len(n3) else pd.Series(dtype=float)
+    length = mine.raw_output.fillna("").str.len()
+    for pid, g in mine.groupby("prompt_id"):
+        bad = g[~g.parse_ok.astype(bool)]
+        unfinished = int((g.finish_reason.astype(str) != "stop").sum()) if g.finish_reason.notna().any() else 0
+        if len(bad) / len(g) < 0.005 and unfinished / len(g) < 0.005:
+            continue
+        runs = g.groupby(["qid", "docid"]).parse_ok.agg(["sum", "size"])
+        keys = set(zip(bad.qid, bad.docid))
+        on = [neutral.get(k) for k in keys if k in neutral.index]
+        same_level = mine[(mine.politeness_level == g.politeness_level.iloc[0]) & (mine.prompt_id != pid)]
+        row = {"prompt_id": pid, "records": int(len(g)), "unparsable": int(len(bad)), "unfinished": unfinished, "pairs_all_runs_failed": int((runs["sum"] == 0).sum()),
+               "neutral_mean_failed": float(np.mean(on)) if on else float("nan"), "neutral_mean_all": float(neutral.mean()) if len(neutral) else float("nan"),
+               "median_length": float(length[g.index].median()), "median_length_same_level": float(length[same_level.index].median()) if len(same_level) else float("nan")}
+        out.append(row)
+        print(f"- 异常改写 {pid}: 记录 {row['records']}，解析失败 {row['unparsable']}（{row['unparsable'] / row['records']:.3%}），finish_reason 非 stop {unfinished}，"
+              f"所有 run 都失败的 pair {row['pairs_all_runs_failed']}；回答长度中位数 {row['median_length']:.0f} 字符（同档其他改写 {row['median_length_same_level']:.0f}）；"
+              f"失败记录所在 pair 的中性档均分 {row['neutral_mean_failed']:.3f}（全部 pair {row['neutral_mean_all']:.3f}）")
+    return out
+
+
 def cmd_stepa(args) -> None:
     us = units(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
     r5 = load_raw(Path(args.data_dir) / "round5") if (Path(args.data_dir) / "round5").exists() else pd.DataFrame(columns=["prompt_id"])
@@ -394,6 +436,7 @@ def cmd_stepa(args) -> None:
         if "has_lp" in mine and mine.has_lp.any():
             print(f"- token 概率：有返回 {mine.has_lp.mean():.4f}；能算出期望等级 {mine.egrade.notna().mean():.4f}；最大概率的均值 {mine.pmax.mean():.3f}；"
                   f"期望等级与所给等级之差的均值 {float((mine.egrade - pd.to_numeric(mine.score, errors='coerce')).mean()):+.4f}")
+        failures(mine, df)
         r = blind(u)
         if not r["conditions"]:
             print(f"- {r.get('note', '没有可读的条件')}")
@@ -464,8 +507,8 @@ def level_auc(df: pd.DataFrame, col: str, rng=None, boot: int = 0) -> dict:
 
 
 def cmd_stepc(args) -> None:
-    pred = (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8")
-    if STEP_B_HEADING not in pred:
+    pred = (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8") if getattr(args, "pred", None) is None else args.pred
+    if not rc5.has_heading(pred, STEP_B_HEADING):
         sys.exit(f"STOP: '{STEP_B_HEADING}' is not in paper/PREDICTIONS.md. Register Step B first.")
     us = units(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
     rng = np.random.default_rng(SEED)
@@ -505,6 +548,14 @@ def cmd_stepc(args) -> None:
                     row[k] = v
             res.append(row)
             print(f"- {name}: D={c['drift']:+.4f}  κ={kap[code]:.4f}  dk={dk:+.4f} ({obs})  符号规则 {c['call']} → {sign}；模型蕴含 {c['implied']:+.4f}，差 {dk - c['implied']:+.4f}；{txt}")
+    aside = [r for r in res if "(without " in r["block"]]
+    if aside:
+        print("\n异常改写的敏感性（主读数保留该改写；右边是剔除后的读数，不进入判定计数）：")
+        for a in aside:
+            m = next((r for r in res if r["block"] == a["block"].split(" (without ")[0] and (r["judge"], r["dataset"], r["cond"]) == (a["judge"], a["dataset"], a["cond"])), None)
+            if m and (abs(m["dk"] - a["dk"]) > 1e-9 or m["sign"] != a["sign"]):
+                print(f"- {short(a['judge'])} {a['dataset']} {a['cond']}: D {m['drift']:+.4f} / {a['drift']:+.4f}，dk {m['dk']:+.4f} / {a['dk']:+.4f}，符号规则 {m['call']}→{m['sign']} / {a['call']}→{a['sign']}"
+                      + ("  ← 判定不同" if m["sign"] != a["sign"] else ""))
     verdicts(res)
     prov = provider_report(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file))
     again = reread_round4(Path(args.data_dir), dict(x.split("=", 1) for x in args.qrels_file), agreement=True)
@@ -633,7 +684,9 @@ def selftest() -> None:
     glp = [{"pos": 3, "token": " 2", "logprob": np.log(0.6), "top": [[" 2", np.log(0.6)], [" 1", np.log(0.3)], [" 3", np.log(0.05)], ["two", np.log(0.05)]]}]
     e, pm = expected_grade(glp)
     check(abs(e - (2 * 0.6 + 1 * 0.3 + 3 * 0.05) / 0.95) < 1e-12 and abs(pm - 0.6 / 0.95) < 1e-12 and expected_grade(None) == (None, None)
-          and abs(expected_grade([{"token": "1", "logprob": -0.1, "top": []}])[0] - 1.0) < 1e-12,
+          and abs(expected_grade([{"token": "1", "logprob": -0.1, "top": []}])[0] - 1.0) < 1e-12
+          and abs(expected_grade([{"token": "3", "logprob": -0.01, "top": [["3", -0.01]]}] + glp, 2)[0] - e) < 1e-12 and expected_grade(glp + [{"token": "3", "logprob": -0.01, "top": [["3", -0.01]]}], 2) == (None, None)
+          and expected_grade(glp, 2)[0] == e and expected_grade(glp, 1) == (None, None),
           "expected grade: probabilities of the four digits at the grade token, renormalised; the token alone when no alternatives are given")
     rng = np.random.default_rng(2)
     s, pos = rng.normal(0, 1, 300), rng.random(300) < 0.4
@@ -668,13 +721,15 @@ def selftest() -> None:
     a = level_auc(df, "s100", np.random.default_rng(1), 20)
     check(abs(a[11]["auc"] - a[13]["auc"]) < 0.02 and a[13]["auc"] > 0.8 and len(a[13]["wrappers"]) == 3 and a[11]["draws"].shape == (20,),
           "a pure threshold shift leaves the AUC of the 0-100 score within 0.02 on the synthetic judge")
-    if STEP_B_HEADING not in (REPO / "paper" / "PREDICTIONS.md").read_text(encoding="utf-8"):
+    refused = []
+    for text in ("nothing here\n", f'Step C waits for the entry titled "{STEP_B_HEADING}".\n  {STEP_B_HEADING}\n'):
         try:
-            cmd_stepc(argparse.Namespace(data_dir=".", qrels_file=[], json=None))
-            refused = False
-        except SystemExit:
-            refused = True
-        check(refused, "Step C refuses to run while the Step B entry is not in paper/PREDICTIONS.md")
+            cmd_stepc(argparse.Namespace(data_dir=".", qrels_file=[], json=None, pred=text))
+            refused.append(False)
+        except SystemExit as e:
+            refused.append("Register Step B first" in str(e))
+    check(refused == [True, True] and rc5.has_heading(f"x\n{STEP_B_HEADING} — y\n", STEP_B_HEADING),
+          "Step C refuses without the Step B heading, and also when the heading is only quoted in a sentence")
     print(f"selftest: {n_ok} checks passed")
 
 

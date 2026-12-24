@@ -218,7 +218,8 @@ def cmd_stepa(args) -> None:
 
 def cmd_stepc(args) -> None:
     fp = REPO / "paper" / "PREDICTIONS.md"
-    if not (fp.exists() and STEP_B_HEADING in fp.read_text(encoding="utf-8")):
+    text = getattr(args, "pred", None)
+    if not rl.has_heading(fp.read_text(encoding="utf-8") if text is None and fp.exists() else (text or ""), STEP_B_HEADING):
         sys.exit(f"STOP: '{STEP_B_HEADING}' is not in paper/PREDICTIONS.md; Step C waits for the registration of Step B.")
     ra, adj = tools()
     qrels = dict(x.split("=", 1) for x in args.qrels_file)
@@ -331,18 +332,17 @@ def cmd_selftest(args) -> None:
         out = buf.getvalue()
         check("kappa" not in out.replace("no kappa", "").replace("shift model implies", "") and "H1a " in out and "H1b " in out and "H6 " in out and "H3 D(L1) < 0: 8 of 8" in out and "H6 D(low) < 0 < D(high): 8 of 8" in out and "one grade takes 90%" in out,
               "Step A prints the drift readings and no agreement measure")
-        try:
-            cmd_stepc(argparse.Namespace(data_dir=str(d), qrels_file=[], json=None))
-            refused = False
-        except SystemExit as e:
-            refused = "Step C waits" in str(e)
-        check(refused, "Step C refuses before Step B is registered")
-        global STEP_B_HEADING
-        keep, STEP_B_HEADING = STEP_B_HEADING, "# Round 4 预登记"
+        refused = []
+        for text in ("nothing\n", f'Step C waits for the entry titled "{STEP_B_HEADING}".\n  {STEP_B_HEADING}\n'):
+            try:
+                cmd_stepc(argparse.Namespace(data_dir=str(d), qrels_file=[], json=None, pred=text))
+                refused.append(False)
+            except SystemExit as e:
+                refused.append("Step C waits" in str(e))
+        check(refused == [True, True], "Step C refuses before Step B is registered, and also when its heading is only quoted in a sentence")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            cmd_stepc(argparse.Namespace(data_dir=str(d), qrels_file=[], json=str(d / "c.json")))
-        STEP_B_HEADING = keep
+            cmd_stepc(argparse.Namespace(data_dir=str(d), qrels_file=[], json=str(d / "c.json"), pred=STEP_B_HEADING + " — test\n"))
         out = buf.getvalue()
         res = json.loads((d / "c.json").read_text())
         check("H2 means move" in out and "Sign rule on the hard grades" in out and all(abs(v) < 0.03 for r in res for v in r["dauc"].values()) and sum("kappa" in r for r in res) == 6,
