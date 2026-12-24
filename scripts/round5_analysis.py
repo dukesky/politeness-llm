@@ -525,8 +525,10 @@ def cmd_stepc(args) -> None:
         kap = {c: float(np.mean([k for p, k in vk.items() if lvl[p] == c and np.isfinite(k)])) for c in sorted(set(lvl)) if any(lvl[p] == c for p in vk)}
         cols = [c for c in (u["value"], u.get("value2")) if c]
         aucs = {c: level_auc(df, c, rng, BOOT) for c in dict.fromkeys(cols + ["score"])}
+        trial = int(df.prompt_id.isin(u["wrappers"]).sum()) < u["expected"]          # only the trial's records: shown, never counted in a verdict
         print(f"\n### {u['block']} {u['judge']} — {u['dataset']}   κ(ref) = {kap[ref]:.4f}   Δ = {r['delta']:+.4f}   "
-              + "  ".join(f"AUC[{c}](ref) = {a[ref]['auc']:.4f}" for c, a in aucs.items() if ref in a))
+              + "  ".join(f"AUC[{c}](ref) = {a[ref]['auc']:.4f}" for c, a in aucs.items() if ref in a)
+              + ("   （只有试验的记录，不进判定）" if trial else ""))
         for code, name in u["names"].items():
             if code == ref or name not in r["conditions"] or code not in kap:
                 continue
@@ -534,7 +536,7 @@ def cmd_stepc(args) -> None:
             dk = kap[code] - kap[ref]
             obs = "tie" if abs(dk) < TIE else ("up" if dk > 0 else "down")
             sign = "n/a" if c["call"] == "no call" else ("tie" if obs == "tie" else ("HIT" if obs == c["call"] else "MISS"))
-            row = {"block": u["block"], "judge": u["judge"], "dataset": u["dataset"], "cond": name, "drift": c["drift"], "dk": dk, "implied": c["implied"], "call": c["call"], "sign": sign}
+            row = {"block": u["block"], "judge": u["judge"], "dataset": u["dataset"], "cond": name, "drift": c["drift"], "dk": dk, "implied": c["implied"], "call": c["call"], "sign": sign, "trial": trial}
             txt = ""
             for col, a in aucs.items():
                 if code in a and ref in a:
@@ -603,20 +605,25 @@ def verdicts(res: list) -> None:
     """The registered predictions P1-P13 read off the Step C rows."""
     sel = lambda b, **kw: [r for r in res if r["block"] == b and all(r.get(k) == v for k, v in kw.items())]
     print("\n登记预测的判定：")
-    b1 = sel("B1d") + sel("B1p")
+    b1 = [r for r in sel("B1d") + sel("B1p") if not r.get("trial")]        # the cells collected in full; a cell holding only the trial's records is not a test
     if b1:
         tie = {"B1d": 0.02, "B1p": 0.67}
         calls = [r for r in b1 if (r["judge"], r["dataset"], r["cond"]) in P1_CELLS]
-        print(f"P1′（细分分数在漂移达到 0.02 的格里低于中性）: {sum(r.get('fine_drift', np.nan) <= -tie[r['block']] for r in calls)} / {len(calls)}；"
-              + "，".join(f"{short(r['judge'])} {r['dataset']} {r['cond']} {r.get('fine_drift', float('nan')):+.3f}" for r in b1))
+        shown = "，".join(f"{short(r['judge'])} {r['dataset']} {r['cond']} {r.get('fine_drift', float('nan')):+.3f}" for r in b1)
+        if calls:
+            print(f"P1′（细分分数在漂移达到 0.02 的格里低于中性）: {sum(r.get('fine_drift', np.nan) <= -tie[r['block']] for r in calls)} / {len(calls)}；{shown}")
+        else:
+            print(f"P1′（细分分数在漂移达到 0.02 的格里低于中性）: 未检验（登记的那一格没有正式采集）；只报告: {shown}")
         l5 = [r for r in b1 if r["cond"] == "L5"]
         print(f"P2′a（L5 的 |ΔAUC| ≤ {AUC_BAND}）: {sum(abs(r.get('dauc_fine', np.nan)) <= AUC_BAND for r in l5)} / {len(l5)}")
         for judge, ds, kind in P2B:
             r = [x for x in b1 if x["judge"] == judge and x["dataset"] == ds and x["cond"] == "L1"]
             if r:
-                d = r[0].get("dauc_fine", float("nan"))
+                d, z = r[0].get("dauc_fine", float("nan")), r[0].get("dauc_fine_z", float("nan"))
                 okv = abs(d) <= AUC_BAND if kind == "flat" else d < 0
-                print(f"P2′b {short(judge)} {ds} L1（预测 {'不变' if kind == 'flat' else '下降'}）: ΔAUC {d:+.4f} → {'中' if okv else '未中'}")
+                print(f"P2′b {short(judge)} {ds} L1（预测 {'不变' if kind == 'flat' else '下降'}）: ΔAUC {d:+.4f}（z {z:+.1f}）→ {'中' if okv else '未中'}")
+            else:
+                print(f"P2′b {short(judge)} {ds} L1（预测 {'不变' if kind == 'flat' else '下降'}）: 未检验（没有正式采集）")
         cut = [r for r in b1 if r["call"] != "no call"]
         print(f"P3′（切回四级后的符号规则）: 出手 {len(cut)}，命中 {sum(r['sign'] == 'HIT' for r in cut)}，未中 {sum(r['sign'] == 'MISS' for r in cut)}，tie {sum(r['sign'] == 'tie' for r in cut)}")
     b2 = sel("B2")
@@ -730,6 +737,20 @@ def selftest() -> None:
             refused.append("Register Step B first" in str(e))
     check(refused == [True, True] and rc5.has_heading(f"x\n{STEP_B_HEADING} — y\n", STEP_B_HEADING),
           "Step C refuses without the Step B heading, and also when the heading is only quoted in a sentence")
+
+    # the fine-grained verdicts read the cells collected in full; a cell that holds only the trial's records is shown, not counted
+    import contextlib, io
+    mk = lambda block, judge, cond, trial, **kw: {"block": block, "judge": judge, "dataset": "dl21", "cond": cond, "drift": -0.05, "dk": 0.001, "implied": 0.01, "call": "up", "sign": "tie", "trial": trial, **kw}
+    rows = [mk("B1p", GEM, "L1", True, fine_drift=-6.85, dauc_fine=0.0625, sign="MISS"), mk("B1d", GPT, "L1", True, fine_drift=0.01, dauc_fine=0.0, call="no call", sign="n/a"),
+            mk("B1p", GPT, "L1", False, fine_drift=-1.6, dauc_fine=-0.0064, dauc_fine_z=-1.9), mk("B1p", GPT, "L5", False, fine_drift=-0.4, dauc_fine=-0.0039, dauc_fine_z=-1.6)]
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        verdicts(rows)
+    out = buf.getvalue()
+    check("P1′" in out and "未检验" in out.split("P1′")[1].splitlines()[0] and f"P2′b {short(GEM)} dl21 L1（预测 不变）: 未检验" in out
+          and f"P2′b {short(GPT)} dl21 L1（预测 下降）: ΔAUC -0.0064（z -1.9）→ 中" in out and "P2′a（L5 的 |ΔAUC| ≤ 0.01）: 1 / 1" in out
+          and "出手 2，命中 0，未中 0，tie 2" in out,
+          "the fine-grained verdicts leave out the cells that hold only the trial's records")
     print(f"selftest: {n_ok} checks passed")
 
 
