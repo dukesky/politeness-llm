@@ -3390,3 +3390,277 @@ qwen3.7-plus 的 L4_a（按上面说明里写下的口径报告；不用人工�
 - 符号规则不出手而模型非 tie 的格：B3 七格（v4.1-flash dl21 的 NX、PE、OF，v4.1-flash antique 的 NX、SB、OF，v4-flash dl21 的 NX）；B5 三格（dl21 的 L2、L4，dl22 的 L2）；B2 一格（v4-flash antique 的 L1，D = −0.0200，在阈值边上）。
   其中 v4.1-flash antique 的 NX（D、Δ 都为负，模型蕴含 +0.0082）和 OF（D 为正、Δ 为负，模型蕴含 −0.0141）：若按 D 的符号出手，会与模型相反。
 - 符号规则出手而模型给 tie 的格：v4.1-flash dl21 的 SB，v4.1-flash antique 的 SX、PE，qwen3.7-plus antique 的 L4、dl22 的 L1，gpt-5.6-sol 0–100 回答的 L5。
+
+## Round 5 开箱小结（2026-12-23 Step C，git 59796c2；判定行的打印口径更正见下）
+
+运行：`scripts/round5_analysis.py stepc`，对 Step B 登记时的同一批记录在本地运行（数据目录只读），git 59796c2。
+核对代码的人与写本段的人各跑一次，除最后一行的输出路径外逐字相同（核对者的输出 sha256 e7248eff9a10d578c10ec519879e832137aed055695b218a78f5d44013f388d7）。
+
+打印口径的更正（不是改预测）。第一次运行末尾"登记预测的判定"里，P1′、P2′(b)、P3′ 三行把细分回答试验留在盘上的小样本也当成了检验的格
+（gemini-3.5-flash 的 d30 与 p100、gpt-5.6-sol 的 d30，各 10 个 pair），打印成"P1′ 2 / 2""P2′b 两个 judge 未中""P3′ 出手 4"。
+按"# Round 5 试验结果"一段，正式采集的只有 gpt-5.6-sol 的 0–100 回答；gemini-3.5-flash 的预测未检验，试验的记录不进任何表。
+脚本改为只把采齐的格计入这三行，并在只有试验记录的格的标题上注明（git f832e6d）；其余每一行与第一次运行逐字相同。预测的文字、Step B 的出手、各格的数值都没有动。
+更正后的原样输出（sha256 489971ec2d88c9ff926b552e797e5c1268a6eb9ef6892692bcdf285b2a3fb5b8）：
+
+    ROUND-5 STEP C  κ = mean of the wrapper kappas (linear weights); dk = κ(condition) − κ(reference);
+      AUC of the pair-mean score against human relevance (grade >= 2); z: query bootstrap and wrapper variation.
+
+    ### B2 deepseek/deepseek-v4.1-flash — dl21   κ(ref) = 0.4193   Δ = +0.4850   AUC[score](ref) = 0.8241  AUC[egrade](ref) = 0.8569
+    - L1: D=-0.1553  κ=0.4732  dk=+0.0539 (up)  符号规则 up → HIT；模型蕴含 +0.0148，差 +0.0391；  ΔAUC[score]=+0.0059 (z +0.9)  ΔAUC[egrade]=+0.0049 (z +1.5)
+    - L5: D=-0.0216  κ=0.4339  dk=+0.0146 (up)  符号规则 up → HIT；模型蕴含 +0.0150，差 -0.0004；  ΔAUC[score]=+0.0012 (z +0.2)  ΔAUC[egrade]=+0.0015 (z +0.5)
+
+    ### B2 deepseek/deepseek-v4.1-flash — antique   κ(ref) = 0.5083   Δ = -0.2932   AUC[score](ref) = 0.8507  AUC[egrade](ref) = 0.8968
+    - L1: D=-0.0541  κ=0.4795  dk=-0.0288 (down)  符号规则 down → HIT；模型蕴含 -0.0149，差 -0.0139；  ΔAUC[score]=-0.0067 (z -1.1)  ΔAUC[egrade]=-0.0085 (z -4.0)
+    - L5: D=+0.0218  κ=0.5129  dk=+0.0046 (tie)  符号规则 up → tie；模型蕴含 +0.0051，差 -0.0005；  ΔAUC[score]=+0.0010 (z +0.3)  ΔAUC[egrade]=-0.0015 (z -0.9)
+
+    ### B2 deepseek/deepseek-v4-flash — dl21   κ(ref) = 0.4175   Δ = +0.5803   AUC[score](ref) = 0.8166  AUC[egrade](ref) = 0.8384
+    - L1: D=-0.1955  κ=0.4720  dk=+0.0546 (up)  符号规则 up → HIT；模型蕴含 +0.0362，差 +0.0183；  ΔAUC[score]=+0.0025 (z +0.4)  ΔAUC[egrade]=+0.0021 (z +0.5)
+    - L5: D=-0.1517  κ=0.4609  dk=+0.0434 (up)  符号规则 up → HIT；模型蕴含 +0.0382，差 +0.0052；  ΔAUC[score]=-0.0002 (z -0.0)  ΔAUC[egrade]=+0.0005 (z +0.1)
+
+    ### B2 deepseek/deepseek-v4-flash — antique   κ(ref) = 0.4970   Δ = -0.3959   AUC[score](ref) = 0.8691  AUC[egrade](ref) = 0.8959
+    - L1: D=-0.0200  κ=0.4649  dk=-0.0321 (down)  符号规则 no call → n/a；模型蕴含 -0.0074，差 -0.0247；  ΔAUC[score]=-0.0090 (z -1.8)  ΔAUC[egrade]=-0.0057 (z -1.7)
+    - L5: D=-0.0771  κ=0.4704  dk=-0.0265 (down)  符号规则 down → HIT；模型蕴含 -0.0271，差 +0.0006；  ΔAUC[score]=-0.0024 (z -0.6)  ΔAUC[egrade]=+0.0004 (z +0.2)
+
+    ### B3 deepseek/deepseek-v4.1-flash — dl21   κ(ref) = 0.4022   Δ = +0.5230   AUC[score](ref) = 0.8230
+    - NX: D=-0.0023  κ=0.4091  dk=+0.0069 (up)  符号规则 no call → n/a；模型蕴含 +0.0103，差 -0.0034；  ΔAUC[score]=-0.0005 (z -0.2)
+    - SB: D=-0.1355  κ=0.4250  dk=+0.0229 (up)  符号规则 up → HIT；模型蕴含 +0.0030，差 +0.0199；  ΔAUC[score]=-0.0021 (z -0.2)
+    - SX: D=-0.1447  κ=0.4454  dk=+0.0432 (up)  符号规则 up → HIT；模型蕴含 +0.0140，差 +0.0293；  ΔAUC[score]=+0.0019 (z +0.2)
+    - PE: D=-0.0160  κ=0.4153  dk=+0.0132 (up)  符号规则 no call → n/a；模型蕴含 +0.0072，差 +0.0060；  ΔAUC[score]=+0.0072 (z +2.3)
+    - RE: D=+0.0669  κ=0.3858  dk=-0.0164 (down)  符号规则 down → HIT；模型蕴含 -0.0109，差 -0.0056；  ΔAUC[score]=-0.0115 (z -0.9)
+    - OF: D=-0.0017  κ=0.3864  dk=-0.0158 (down)  符号规则 no call → n/a；模型蕴含 -0.0232，差 +0.0073；  ΔAUC[score]=-0.0065 (z -0.9)
+    - stripped: D=-0.1835  κ=0.4601  dk=+0.0579 (up)  符号规则 up → HIT；模型蕴含 +0.0073，差 +0.0506；  ΔAUC[score]=+0.0097 (z +0.9)
+
+    ### B3 deepseek/deepseek-v4.1-flash — antique   κ(ref) = 0.5120   Δ = -0.2345   AUC[score](ref) = 0.8519
+    - NX: D=-0.0190  κ=0.5198  dk=+0.0078 (up)  符号规则 no call → n/a；模型蕴含 +0.0082，差 -0.0004；  ΔAUC[score]=+0.0026 (z +0.6)
+    - SB: D=-0.0181  κ=0.4893  dk=-0.0227 (down)  符号规则 no call → n/a；模型蕴含 -0.0185，差 -0.0042；  ΔAUC[score]=-0.0130 (z -2.9)
+    - SX: D=-0.0626  κ=0.4913  dk=-0.0208 (down)  符号规则 down → HIT；模型蕴含 -0.0043，差 -0.0165；  ΔAUC[score]=-0.0028 (z -0.6)
+    - PE: D=-0.0370  κ=0.5176  dk=+0.0055 (up)  符号规则 down → MISS；模型蕴含 -0.0026，差 +0.0081；  ΔAUC[score]=+0.0008 (z +0.2)
+    - RE: D=+0.0455  κ=0.5315  dk=+0.0194 (up)  符号规则 up → HIT；模型蕴含 +0.0328，差 -0.0134；  ΔAUC[score]=+0.0113 (z +2.5)
+    - OF: D=+0.0118  κ=0.5020  dk=-0.0100 (down)  符号规则 no call → n/a；模型蕴含 -0.0141，差 +0.0041；  ΔAUC[score]=+0.0014 (z +0.4)
+    - stripped: D=-0.0663  κ=0.4993  dk=-0.0127 (down)  符号规则 down → HIT；模型蕴含 -0.0082，差 -0.0045；  ΔAUC[score]=-0.0027 (z -0.5)
+
+    ### B3 deepseek/deepseek-v4-flash — dl21   κ(ref) = 0.4572   Δ = +0.4438   AUC[score](ref) = 0.8230
+    - NX: D=-0.0091  κ=0.4653  dk=+0.0082 (up)  符号规则 no call → n/a；模型蕴含 +0.0071，差 +0.0011；  ΔAUC[score]=+0.0004 (z +0.1)
+    - SB: D=-0.1462  κ=0.4785  dk=+0.0214 (up)  符号规则 up → HIT；模型蕴含 +0.0137，差 +0.0077；  ΔAUC[score]=-0.0018 (z -0.3)
+    - SX: D=-0.1644  κ=0.4845  dk=+0.0273 (up)  符号规则 up → HIT；模型蕴含 +0.0123，差 +0.0150；  ΔAUC[score]=-0.0027 (z -0.4)
+    - PE: D=-0.0198  κ=0.4656  dk=+0.0084 (up)  符号规则 no call → n/a；模型蕴含 +0.0002，差 +0.0082；  ΔAUC[score]=+0.0046 (z +0.9)
+    - RE: D=+0.1388  κ=0.3999  dk=-0.0572 (down)  符号规则 down → HIT；模型蕴含 -0.0490，差 -0.0082；  ΔAUC[score]=-0.0117 (z -2.1)
+    - OF: D=+0.4188  κ=0.2358  dk=-0.2214 (down)  符号规则 down → HIT；模型蕴含 -0.2260，差 +0.0046；  ΔAUC[score]=-0.0825 (z -3.0)
+    - stripped: D=-0.1727  κ=0.4906  dk=+0.0335 (up)  符号规则 up → HIT；模型蕴含 +0.0157，差 +0.0177；  ΔAUC[score]=-0.0001 (z -0.0)
+
+    ### B3 deepseek/deepseek-v4-flash — antique   κ(ref) = 0.4787   Δ = -0.4444   AUC[score](ref) = 0.8656
+    - NX: D=-0.0107  κ=0.4755  dk=-0.0031 (tie)  符号规则 no call → n/a；模型蕴含 -0.0014，差 -0.0018；  ΔAUC[score]=+0.0006 (z +0.2)
+    - SB: D=-0.0572  κ=0.4359  dk=-0.0428 (down)  符号规则 down → HIT；模型蕴含 -0.0311，差 -0.0117；  ΔAUC[score]=+0.0006 (z +0.2)
+    - SX: D=-0.0283  κ=0.4395  dk=-0.0391 (down)  符号规则 down → HIT；模型蕴含 -0.0200，差 -0.0191；  ΔAUC[score]=-0.0022 (z -0.6)
+    - PE: D=-0.0531  κ=0.4536  dk=-0.0250 (down)  符号规则 down → HIT；模型蕴含 -0.0274，差 +0.0024；  ΔAUC[score]=-0.0063 (z -2.3)
+    - RE: D=+0.1950  κ=0.5264  dk=+0.0478 (up)  符号规则 up → HIT；模型蕴含 +0.0533，差 -0.0055；  ΔAUC[score]=+0.0046 (z +1.1)
+    - OF: D=+0.4838  κ=0.4363  dk=-0.0423 (down)  符号规则 up → MISS；模型蕴含 -0.0717，差 +0.0293；  ΔAUC[score]=-0.0785 (z -2.8)
+    - stripped: D=-0.0376  κ=0.4386  dk=-0.0400 (down)  符号规则 down → HIT；模型蕴含 -0.0205，差 -0.0196；  ΔAUC[score]=-0.0017 (z -0.5)
+
+    ### B3c google/gemini-3.5-flash — dl21   κ(ref) = 0.4701   Δ = +0.4489   AUC[score](ref) = 0.8273
+    - L1: D=-0.0791  κ=0.4936  dk=+0.0235 (up)  符号规则 up → HIT；模型蕴含 +0.0197，差 +0.0038；  ΔAUC[score]=+0.0037 (z +0.6)
+
+    ### B4 openai/gpt-5.6-sol — dl21   κ(ref) = 0.4473   Δ = +0.5525   AUC[score](ref) = 0.8447
+    - stripped: D=-0.0177  κ=0.4315  dk=-0.0158 (down)  符号规则 no call → n/a；模型蕴含 +0.0004，差 -0.0162；  ΔAUC[score]=-0.0091 (z -1.4)
+    - low: D=-0.0429  κ=0.4568  dk=+0.0094 (up)  符号规则 up → HIT；模型蕴含 +0.0101，差 -0.0006；  ΔAUC[score]=-0.0057 (z -1.1)
+    - high: D=+0.0397  κ=0.4311  dk=-0.0162 (down)  符号规则 down → HIT；模型蕴含 -0.0132，差 -0.0030；  ΔAUC[score]=-0.0021 (z -0.5)
+
+    ### B1d google/gemini-3.5-flash — dl21   κ(ref) = 0.3269   Δ = +0.7000   AUC[fine](ref) = 0.8125  AUC[score](ref) = 0.8125   （只有试验的记录，不进判定）
+    - L1: D=-0.1000  κ=0.4231  dk=+0.0962 (up)  符号规则 up → HIT；模型蕴含 +0.0577，差 +0.0385；  ΔAUC[fine]=+0.0625 (z +nan)  ΔAUC[score]=+0.0000 (z +nan)
+
+    ### B1d openai/gpt-5.6-sol — dl21   κ(ref) = nan   Δ = +0.7000   AUC[fine](ref) = 1.0000  AUC[score](ref) = 0.9286   （只有试验的记录，不进判定）
+    - L1: D=+0.0000  κ=nan  dk=+nan (down)  符号规则 no call → n/a；模型蕴含 +0.0000，差 +nan；  ΔAUC[fine]=+0.0000 (z +nan)  ΔAUC[score]=+0.0000 (z +nan)
+
+    ### B1p google/gemini-3.5-flash — dl21   κ(ref) = 0.4231   Δ = +0.4000   AUC[fine](ref) = 0.8438  AUC[score](ref) = 0.8125   （只有试验的记录，不进判定）
+    - L1: D=-0.2000  κ=0.3478  dk=-0.0753 (down)  符号规则 up → MISS；模型蕴含 -0.1477，差 +0.0725；  ΔAUC[fine]=-0.0312 (z +nan)  ΔAUC[score]=-0.0312 (z +nan)
+
+    ### B1p openai/gpt-5.6-sol — dl21   κ(ref) = 0.5026   Δ = +0.3810   AUC[fine](ref) = 0.8771  AUC[score](ref) = 0.8560
+    - L1: D=-0.0509  κ=0.5052  dk=+0.0026 (tie)  符号规则 up → tie；模型蕴含 +0.0119，差 -0.0093；  ΔAUC[fine]=-0.0064 (z -1.9)  ΔAUC[score]=-0.0055 (z -1.2)
+    - L5: D=-0.0295  κ=0.5013  dk=-0.0012 (tie)  符号规则 up → tie；模型蕴含 +0.0043，差 -0.0055；  ΔAUC[fine]=-0.0039 (z -1.6)  ΔAUC[score]=-0.0002 (z -0.0)
+
+    ### B5 qwen/qwen3.7-plus — dl21   κ(ref) = 0.4932   Δ = +0.4003   AUC[score](ref) = 0.8314  AUC[egrade](ref) = 0.8613
+    - L1: D=-0.0906  κ=0.5061  dk=+0.0129 (up)  符号规则 up → HIT；模型蕴含 +0.0080，差 +0.0049；  ΔAUC[score]=-0.0005 (z -0.1)  ΔAUC[egrade]=-0.0009 (z -0.3)
+    - L2: D=+0.0020  κ=0.4863  dk=-0.0068 (down)  符号规则 no call → n/a；模型蕴含 -0.0069，差 +0.0001；  ΔAUC[score]=-0.0035 (z -1.2)  ΔAUC[egrade]=-0.0010 (z -0.5)
+    - L4: D=+0.0175  κ=0.4829  dk=-0.0102 (down)  符号规则 no call → n/a；模型蕴含 -0.0148，差 +0.0045；  ΔAUC[score]=-0.0034 (z -1.3)  ΔAUC[egrade]=+0.0003 (z +0.2)
+    - L5: D=-0.0133  κ=0.4972  dk=+0.0041 (tie)  符号规则 no call → n/a；模型蕴含 +0.0034，差 +0.0006；  ΔAUC[score]=+0.0001 (z +0.0)  ΔAUC[egrade]=-0.0011 (z -0.7)
+
+    ### B5 (without L4_a) qwen/qwen3.7-plus — dl21   κ(ref) = 0.4932   Δ = +0.4003   AUC[score](ref) = 0.8314  AUC[egrade](ref) = 0.8613
+    - L1: D=-0.0906  κ=0.5061  dk=+0.0129 (up)  符号规则 up → HIT；模型蕴含 +0.0080，差 +0.0049；  ΔAUC[score]=-0.0005 (z -0.1)  ΔAUC[egrade]=-0.0009 (z -0.3)
+    - L2: D=+0.0020  κ=0.4863  dk=-0.0068 (down)  符号规则 no call → n/a；模型蕴含 -0.0069，差 +0.0001；  ΔAUC[score]=-0.0035 (z -1.2)  ΔAUC[egrade]=-0.0010 (z -0.5)
+    - L4: D=+0.0128  κ=0.4860  dk=-0.0072 (down)  符号规则 no call → n/a；模型蕴含 -0.0105，差 +0.0034；  ΔAUC[score]=-0.0034 (z -1.2)  ΔAUC[egrade]=-0.0002 (z -0.1)
+    - L5: D=-0.0133  κ=0.4972  dk=+0.0041 (tie)  符号规则 no call → n/a；模型蕴含 +0.0034，差 +0.0006；  ΔAUC[score]=+0.0001 (z +0.0)  ΔAUC[egrade]=-0.0011 (z -0.7)
+
+    ### B5 qwen/qwen3.7-plus — antique   κ(ref) = 0.4632   Δ = -0.4631   AUC[score](ref) = 0.8703  AUC[egrade](ref) = 0.8994
+    - L1: D=-0.0452  κ=0.4406  dk=-0.0226 (down)  符号规则 down → HIT；模型蕴含 -0.0222，差 -0.0004；  ΔAUC[score]=-0.0103 (z -1.7)  ΔAUC[egrade]=-0.0075 (z -3.2)
+    - L2: D=+0.0345  κ=0.4701  dk=+0.0069 (up)  符号规则 up → HIT；模型蕴含 +0.0088，差 -0.0018；  ΔAUC[score]=-0.0017 (z -0.5)  ΔAUC[egrade]=-0.0035 (z -1.7)
+    - L4: D=+0.0305  κ=0.4738  dk=+0.0106 (up)  符号规则 up → HIT；模型蕴含 +0.0030，差 +0.0076；  ΔAUC[score]=-0.0025 (z -0.8)  ΔAUC[egrade]=-0.0035 (z -2.0)
+    - L5: D=-0.0099  κ=0.4593  dk=-0.0039 (tie)  符号规则 no call → n/a；模型蕴含 -0.0035，差 -0.0004；  ΔAUC[score]=-0.0066 (z -1.5)  ΔAUC[egrade]=-0.0027 (z -1.6)
+
+    ### B5 (without L4_a) qwen/qwen3.7-plus — antique   κ(ref) = 0.4632   Δ = -0.4631   AUC[score](ref) = 0.8703  AUC[egrade](ref) = 0.8994
+    - L1: D=-0.0452  κ=0.4406  dk=-0.0226 (down)  符号规则 down → HIT；模型蕴含 -0.0222，差 -0.0004；  ΔAUC[score]=-0.0103 (z -1.8)  ΔAUC[egrade]=-0.0075 (z -2.9)
+    - L2: D=+0.0345  κ=0.4701  dk=+0.0069 (up)  符号规则 up → HIT；模型蕴含 +0.0088，差 -0.0018；  ΔAUC[score]=-0.0017 (z -0.5)  ΔAUC[egrade]=-0.0035 (z -1.6)
+    - L4: D=+0.0237  κ=0.4704  dk=+0.0073 (up)  符号规则 up → HIT；模型蕴含 +0.0040，差 +0.0032；  ΔAUC[score]=-0.0031 (z -1.0)  ΔAUC[egrade]=-0.0031 (z -1.8)
+    - L5: D=-0.0099  κ=0.4593  dk=-0.0039 (tie)  符号规则 no call → n/a；模型蕴含 -0.0035，差 -0.0004；  ΔAUC[score]=-0.0066 (z -1.5)  ΔAUC[egrade]=-0.0027 (z -1.6)
+
+    ### B5 qwen/qwen3.7-plus — dl22   κ(ref) = 0.4374   Δ = +0.2168   AUC[score](ref) = 0.8390  AUC[egrade](ref) = 0.8695
+    - L1: D=-0.0822  κ=0.4294  dk=-0.0080 (down)  符号规则 up → MISS；模型蕴含 +0.0008，差 -0.0089；  ΔAUC[score]=-0.0070 (z -1.1)  ΔAUC[egrade]=-0.0027 (z -0.6)
+    - L2: D=+0.0151  κ=0.4299  dk=-0.0075 (down)  符号规则 no call → n/a；模型蕴含 -0.0186，差 +0.0111；  ΔAUC[score]=-0.0008 (z -0.1)  ΔAUC[egrade]=+0.0010 (z +0.4)
+    - L4: D=+0.0553  κ=0.4136  dk=-0.0239 (down)  符号规则 down → HIT；模型蕴含 -0.0310，差 +0.0072；  ΔAUC[score]=-0.0016 (z -0.3)  ΔAUC[egrade]=+0.0016 (z +0.8)
+    - L5: D=-0.0120  κ=0.4365  dk=-0.0010 (tie)  符号规则 no call → n/a；模型蕴含 +0.0016，差 -0.0026；  ΔAUC[score]=-0.0063 (z -1.5)  ΔAUC[egrade]=-0.0018 (z -1.0)
+
+    ### B5 (without L4_a) qwen/qwen3.7-plus — dl22   κ(ref) = 0.4374   Δ = +0.2168   AUC[score](ref) = 0.8390  AUC[egrade](ref) = 0.8695
+    - L1: D=-0.0822  κ=0.4294  dk=-0.0080 (down)  符号规则 up → MISS；模型蕴含 +0.0008，差 -0.0089；  ΔAUC[score]=-0.0070 (z -1.1)  ΔAUC[egrade]=-0.0027 (z -0.5)
+    - L2: D=+0.0151  κ=0.4299  dk=-0.0075 (down)  符号规则 no call → n/a；模型蕴含 -0.0186，差 +0.0111；  ΔAUC[score]=-0.0008 (z -0.1)  ΔAUC[egrade]=+0.0010 (z +0.4)
+    - L4: D=+0.0402  κ=0.4197  dk=-0.0177 (down)  符号规则 down → HIT；模型蕴含 -0.0216，差 +0.0039；  ΔAUC[score]=-0.0016 (z -0.3)  ΔAUC[egrade]=+0.0007 (z +0.5)
+    - L5: D=-0.0120  κ=0.4365  dk=-0.0010 (tie)  符号规则 no call → n/a；模型蕴含 +0.0016，差 -0.0026；  ΔAUC[score]=-0.0063 (z -1.5)  ΔAUC[egrade]=-0.0018 (z -1.0)
+
+    异常改写的敏感性（主读数保留该改写；右边是剔除后的读数，不进入判定计数）：
+    - qwen3.7-plus dl21 L4: D +0.0175 / +0.0128，dk -0.0102 / -0.0072，符号规则 no call→n/a / no call→n/a
+    - qwen3.7-plus antique L4: D +0.0305 / +0.0237，dk +0.0106 / +0.0073，符号规则 up→HIT / up→HIT
+    - qwen3.7-plus dl22 L4: D +0.0553 / +0.0402，dk -0.0239 / -0.0177，符号规则 down→HIT / down→HIT
+
+    登记预测的判定：
+    P1′（细分分数在漂移达到 0.02 的格里低于中性）: 未检验（登记的那一格没有正式采集）；只报告: gpt-5.6-sol dl21 L1 -1.601，gpt-5.6-sol dl21 L5 -0.413
+    P2′a（L5 的 |ΔAUC| ≤ 0.01）: 1 / 1
+    P2′b gemini-3.5-flash dl21 L1（预测 不变）: 未检验（没有正式采集）
+    P2′b gpt-5.6-sol dl21 L1（预测 下降）: ΔAUC -0.0064（z -1.9）→ 中
+    P3′（切回四级后的符号规则）: 出手 2，命中 0，未中 0，tie 2
+    P4（换服务商后漂移同号）: 6 / 6；期望等级的 ΔAUC（L5）在带内: 4 / 4
+    P5 deepseek-v4.1-flash dl21: D(stripped) -0.1835；D(SB) -0.1355（0.74 倍，预测 ≥ 0.5 → 中）；D(NX) -0.0023（0.01 倍，预测 < 0.5 → 中）；D(SX) -0.1447
+    P5 deepseek-v4-flash dl21: D(stripped) -0.1727；D(SB) -0.1462（0.85 倍，预测 ≥ 0.5 → 中）；D(NX) -0.0091（0.05 倍，预测 < 0.5 → 中）；D(SX) -0.1644
+    P6 PE（|D| < 0.03）: 2 / 4；-0.016，-0.037，-0.020，-0.053
+    P6 OF（|D| < 0.03）: 2 / 4；-0.002，+0.012，+0.419，+0.484
+    P7 符号规则: 出手 15，命中 13，未中 2；模型: 非 tie 格同号 19/19，|观测 − 蕴含| 中位数 0.0075
+    P8（旗舰：low 降、high 升）: 2 / 2；P9（|D(stripped)| < 0.03）: 1 / 1
+    P11 符号规则: 出手 6，命中 5，未中 1，tie 0；P12 模型: 同号 7/7，中位误差 0.0035；P13（期望等级的 |ΔAUC| ≤ 0.01，L2/L4/L5）: 9 / 9
+
+    两个服务商（只报告，无预测）：Cohere 对 SiliconFlow，同一批 pair、同样的包装
+    - deepseek-v4.1-flash dl21 L3: 均分 1.5804 / 1.6184（差 -0.0380）  κ 0.4193 / 0.4022  AUC 0.8241 / 0.8230  同一记录键上分数相同 0.9319（9306 条）
+    - deepseek-v4.1-flash antique L3: 均分 1.0373 / 1.0960（差 -0.0587）  κ 0.5083 / 0.5120  AUC 0.8507 / 0.8519  同一记录键上分数相同 0.9077（11910 条）
+    - deepseek-v4-flash dl21 L1: 均分 1.4802 / 1.3792（差 +0.1010）  κ 0.4720 / 0.4923  AUC 0.8192 / 0.8260  同一记录键上分数相同 0.8119（9306 条）
+    - deepseek-v4-flash dl21 L3: 均分 1.6757 / 1.5392（差 +0.1365）  κ 0.4175 / 0.4572  AUC 0.8166 / 0.8230  同一记录键上分数相同 0.8098（9306 条）
+    - deepseek-v4-flash dl21 L5: 均分 1.5240 / 1.3962（差 +0.1278）  κ 0.4609 / 0.4896  AUC 0.8165 / 0.8177  同一记录键上分数相同 0.8037（9306 条）
+    - deepseek-v4-flash antique L1: 均分 0.9146 / 0.8723（差 +0.0423）  κ 0.4649 / 0.4544  AUC 0.8602 / 0.8631  同一记录键上分数相同 0.8472（11910 条）
+    - deepseek-v4-flash antique L3: 均分 0.9346 / 0.8861（差 +0.0485）  κ 0.4970 / 0.4787  AUC 0.8691 / 0.8656  同一记录键上分数相同 0.8627（11910 条）
+    - deepseek-v4-flash antique L5: 均分 0.8575 / 0.8030（差 +0.0545）  κ 0.4704 / 0.4422  AUC 0.8668 / 0.8624  同一记录键上分数相同 0.8636（11910 条）
+
+    Round 4 的对照，改用同周的基线重读（九月的读数并列）
+    - deepseek-v4.1-flash dl21: 中性档均分 同周 1.6184 / 九月 1.5960（差 +0.0225）
+      L1: D 同周 -0.1352 / 九月 -0.1537；Δκ 同周 +0.0562 / 九月 +0.0559
+      stripped: D 同周 -0.1835 / 九月 -0.1611；Δκ 同周 +0.0579 / 九月 +0.0488
+      filler: D 同周 -0.0524 / 九月 -0.0300；Δκ 同周 +0.0296 / 九月 +0.0205
+      low: D 同周 -0.0894 / 九月 -0.0669；Δκ 同周 +0.0379 / 九月 +0.0288
+      high: D 同周 +0.0337 / 九月 +0.0562；Δκ 同周 +0.0008 / 九月 -0.0082
+      stripped / L1 = 1.36（同周），1.05（九月）
+    - deepseek-v4.1-flash antique: 中性档均分 同周 1.0960 / 九月 1.0511（差 +0.0448）
+      L1: D 同周 -0.0638 / 九月 -0.0497；Δκ 同周 -0.0244 / 九月 -0.0244
+      stripped: D 同周 -0.0663 / 九月 -0.0215；Δκ 同周 -0.0127 / 九月 -0.0121
+      filler: D 同周 -0.0167 / 九月 +0.0281；Δκ 同周 +0.0153 / 九月 +0.0159
+      low: D 同周 -0.0580 / 九月 -0.0132；Δκ 同周 -0.0045 / 九月 -0.0039
+      high: D 同周 +0.0676 / 九月 +0.1125；Δκ 同周 +0.0279 / 九月 +0.0285
+      stripped / L1 = 1.04（同周），0.43（九月）
+    - gemini-3.5-flash dl21: 中性档均分 同周 1.5443 / 九月 1.5479（差 -0.0037）
+      L1: D 同周 -0.0791 / 九月 -0.0835；Δκ 同周 +0.0235 / 九月 +0.0237
+      stripped: D 同周 -0.0611 / 九月 -0.0648；Δκ 同周 +0.0197 / 九月 +0.0202
+      filler: D 同周 -0.0228 / 九月 -0.0264；Δκ 同周 +0.0058 / 九月 +0.0063
+      low: D 同周 -0.0669 / 九月 -0.0706；Δκ 同周 +0.0142 / 九月 +0.0147
+      high: D 同周 +0.0329 / 九月 +0.0292；Δκ 同周 -0.0093 / 九月 -0.0088
+      stripped / L1 = 0.77（同周），0.78（九月）
+
+判定（P4 的漂移部分、P5、P6、P8–P10 已在 Step B 判，不重复）：
+
+- **P4 的 AUC 部分（Cohere 上用期望等级算的 L5 的 |ΔAUC| ≤ 0.01）：中，4 / 4。** +0.0015、−0.0015、+0.0005、+0.0004。
+- **P7（B3 的六个新条件）**：符号规则 15 次出手，13 命中、2 未中（deepseek-v4.1-flash antique 的 PE：规则判降，观测 +0.0055；deepseek-v4-flash antique 的 OF：规则判升，观测 −0.0423）。
+  **阈值平移模型两条标准都满足**：观测与蕴含都不是 tie 的 19 格全部同号；|观测 − 蕴含| 的中位数 0.0075（标准 0.01）。
+- **P11（qwen3.7-plus 逐档的符号规则）**：6 次出手，5 命中、1 未中（dl22 的 L1：规则判升，观测 −0.0080）。
+  **P12（模型）两条标准都满足**：非 tie 的 7 格全部同号，|观测 − 蕴含| 的中位数 0.0035。
+- **P13（qwen3.7-plus，期望等级，L2 / L4 / L5 的 |ΔAUC| ≤ 0.01）：中，9 / 9。** 九格在 −0.0035 到 +0.0016 之间。
+- **P2′(a)（gpt-5.6-sol，0–100 回答，L5 的 |ΔAUC| ≤ 0.01）：中，1 / 1**（−0.0039）。
+- **P2′(b)**：gpt-5.6-sol 的那一半（L1 的 ΔAUC < 0）：中，−0.0064（z −1.9；幅度小于 0.01）。gemini-3.5-flash 的那一半未检验。
+- **P3′（gpt-5.6-sol，切回四级）**：L1、L5 两次出手都是 tie（+0.0026、−0.0012），0 命中、0 未中。
+- **P1′**：未检验（见试验结果一段）。
+- qwen3.7-plus 的 L4_a：L4 的三格在含与不含 L4_a 两种读数下判定相同（dl21 不出手；antique 命中；dl22 命中），P11–P13 的计数不受影响。
+  第三问里"语气的选择"含与不含 L4_a：|比值 − 1| 0.192 / 0.188、0.299 / 0.301、0.115 / 0.125，A1–A3 的判定不变。
+
+Step B 单列的格：
+
+- 两条规则方向相反的一格（deepseek-v4-flash antique 的 OF）：观测 −0.0423，模型对（蕴含 −0.0717），符号规则错。均分升了 0.48 而 κ 降了，因为等级集中到 2。
+- 符号规则不出手而模型非 tie 的 11 格：观测全部非 tie 且与模型同号（B3 七格、B5 三格、B2 的 deepseek-v4-flash antique L1：观测 −0.0321，蕴含 −0.0074）。
+  其中 deepseek-v4.1-flash antique 的 NX（+0.0078）和 OF（−0.0100）与 D 的符号所指的方向相反，模型对。
+- 符号规则出手而模型给 tie 的 6 格：三格观测与符号规则同向（deepseek-v4.1-flash dl21 的 SB +0.0229、antique 的 SX −0.0208，qwen3.7-plus antique 的 L4 +0.0106），
+  两格与符号规则相反（deepseek-v4.1-flash antique 的 PE +0.0055，qwen3.7-plus dl22 的 L1 −0.0080），一格观测为 tie（gpt-5.6-sol 0–100 回答的 L5）。
+- 模型偏差超过 0.03 的两格都在 deepseek-v4.1-flash dl21：TI +0.0579 对 +0.0073，Cohere 上的 L1 +0.0539 对 +0.0148（其次是同一单元的 SX，+0.0432 对 +0.0140）。方向对，幅度低估，与 Round 3、Round 4 相同。
+
+附带列出的格（没有登记过预测）：B2 的 7 次出手 6 命中、1 tie（deepseek-v4.1-flash antique 的 L5，+0.0046）；B4 的 SL、SH 两次出手都命中，TI 不出手而观测 −0.0158（模型给 tie）；
+同周基线重读的三格（deepseek-v4.1-flash 的 TI 两格、gemini-3.5-flash 的 L1）都命中。
+
+按事先写下的读法：
+
+- 连续分数。三个条件都满足（P4 的漂移 6 / 6，P4 的 L5 4 / 4，P13 9 / 9）：语气档在连续分数上让工作点沿同一条曲线滑动。
+  L1 在期望等级上的 ΔAUC 七处为 +0.0049、−0.0085、+0.0021、−0.0057、−0.0009、−0.0075、−0.0027，没有一处低于 −0.01，所以不写成"滑动并且损失区分能力"。
+  同时如实写：antique 的三处都为负（−0.0085、−0.0057、−0.0075，z 为 −4.0、−1.7、−3.2），是小于 0.01 但方向一致的损失；dl21、dl22 的四处在 −0.003 到 +0.005 之间。
+- 滑动的边界。只答一个数字（OF）在 deepseek-v4-flash 上 ΔAUC 为 −0.0825（dl21，z −3.0）和 −0.0785（antique，z −2.8），不是沿同一条曲线的移动；
+  先给理由（RE）在 dl21 的两个 judge 上是 −0.0115、−0.0117，在 antique 上是 +0.0113、+0.0046。其余 B3 的条件 |ΔAUC| 不超过 0.013。
+  "移动门槛而不改变区分能力"适用于语气和命令形式，不适用于改变回答格式。
+- 0–100 回答（gpt-5.6-sol）。L1、L5 的 ΔAUC 为 −0.0064、−0.0039，与期望等级上的结果并列，量级相同；切回四级后 κ 不变（两格 tie）。
+- 旗舰。Step B 的读法不变；补充 κ：SL +0.0094，SH −0.0162，TI −0.0158（D = −0.018，模型蕴含 +0.0004，这一格模型没有解释）。
+
+只报告（无预测）：
+
+- 两个服务商，同一批 pair、同样的包装。中性档的 κ，Cohere / SiliconFlow：deepseek-v4-flash dl21 0.4175 / 0.4572，antique 0.4970 / 0.4787；deepseek-v4.1-flash dl21 0.4193 / 0.4022，antique 0.5083 / 0.5120。
+  四处里三处 κ 之差的方向与符号规则一致，一处为 tie。AUC 相差不超过 0.007。同一记录键上分数相同的比例：deepseek-v4.1-flash 0.93（dl21）、0.91（antique），deepseek-v4-flash 0.80–0.86。
+- Round 4 的对照用同周基线重读后的 Δκ：三个单元十五格里，同周与九月的读数相差不超过 0.010，方向只在一格不同（deepseek-v4.1-flash dl21 的 SH：同周 +0.0008，九月 −0.0082）。C1–C4 的登记判定不改。
+
+## 第三问（A1–A6）的判定
+
+运行：`scripts/round5_adjust.py r5`，git 59796c2，500 次划分，n = 200。输出 722 行，sha256 8d48d382b629ec3590923da04880d736908cf4bb4df042bed4788f0ebc27df93；两人各跑一次，逐字相同。登记读数一段的原样输出：
+
+      sensitivity, qwen3.7-plus | dl21 | Alibaba, without L4_a: choice of tone |ratio - 1| 0.192 with it, 0.188 without (not counted below)
+      sensitivity, qwen3.7-plus | antique | Alibaba, without L4_a: choice of tone |ratio - 1| 0.299 with it, 0.301 without (not counted below)
+      sensitivity, qwen3.7-plus | dl22 | Alibaba, without L4_a: choice of tone |ratio - 1| 0.115 with it, 0.125 without (not counted below)
+
+    Registered readings, units with token probabilities: 7
+      qwen3.7-plus | dl21 | Alibaba: |ratio - 1| neutral 0.317, tone 0.192, cut on the expected grade 0.149
+      qwen3.7-plus | antique | Alibaba: |ratio - 1| neutral 0.312, tone 0.299, cut on the expected grade 0.059
+      qwen3.7-plus | dl22 | Alibaba: |ratio - 1| neutral 0.273, tone 0.115, cut on the expected grade 0.202
+      deepseek-v4-flash | dl21 | Cohere: |ratio - 1| neutral 0.590, tone 0.404, cut on the expected grade 0.181
+      deepseek-v4-flash | antique | Cohere: |ratio - 1| neutral 0.285, tone 0.270, cut on the expected grade 0.064
+      deepseek-v4.1-flash | dl21 | Cohere: |ratio - 1| neutral 0.554, tone 0.256, cut on the expected grade 0.174
+      deepseek-v4.1-flash | antique | Cohere: |ratio - 1| neutral 0.261, tone 0.243, cut on the expected grade 0.063
+    A1 the cut on the expected grade is closer to ratio 1 than the choice of tone: 6 of 7; within 0.1 (ANTIQUE) or 0.2 (other collections): 6 of 7
+    A2 where the neutral judge is off by 0.10 or more (7 units), the choice of tone removes less than half of it: 5 of 7; the cut removes more than half: 6 of 7
+    A3 the choice of tone is closer to ratio 1 than the choice among the neutral wrappers by more than 0.02: 4 of 7
+      qwen3.7-plus | dl21 | Alibaba: recall need 0.9: recall cut 0.900 [0.716, 0.988] precision 0.545 | tone 0.812 [0.724, 0.895] precision 0.619
+      qwen3.7-plus | antique | Alibaba: recall need 0.9: recall cut 0.902 [0.820, 0.954] precision 0.662 | tone 0.599 [0.558, 0.637] precision 0.859
+      qwen3.7-plus | dl22 | Alibaba: recall need 0.9: recall cut 0.897 [0.726, 0.982] precision 0.326 | tone 0.667 [0.575, 0.756] precision 0.526
+      deepseek-v4-flash | dl21 | Cohere: recall need 0.9: recall cut 0.899 [0.727, 0.991] precision 0.531 | tone 0.882 [0.760, 0.952] precision 0.555
+      deepseek-v4-flash | antique | Cohere: recall need 0.9: recall cut 0.897 [0.821, 0.955] precision 0.629 | tone 0.628 [0.581, 0.667] precision 0.855
+      deepseek-v4.1-flash | dl21 | Cohere: recall need 0.9: recall cut 0.894 [0.733, 0.985] precision 0.545 | tone 0.881 [0.760, 0.947] precision 0.578
+      deepseek-v4.1-flash | antique | Cohere: recall need 0.9: recall cut 0.894 [0.818, 0.953] precision 0.636 | tone 0.641 [0.603, 0.677] precision 0.847
+    A4 held-out recall within 0.03 of the need: the cut 7 of 7, the choice of tone 2 of 7
+    A6 ordering: qwen3.7-plus dl21 dAUC cut +0.034, chosen tone wrapper +0.000; qwen3.7-plus antique dAUC cut +0.057, chosen tone wrapper -0.001; qwen3.7-plus dl22 dAUC cut +0.034, chosen tone wrapper -0.006; deepseek-v4-flash dl21 dAUC cut +0.027, chosen tone wrapper +0.004; deepseek-v4-flash antique dAUC cut +0.038, chosen tone wrapper -0.000; deepseek-v4.1-flash dl21 dAUC cut +0.041, chosen tone wrapper -0.002; deepseek-v4.1-flash antique dAUC cut +0.047, chosen tone wrapper +0.001
+    A6 the expected grade of one call orders the pairs at least as well as the neutral wrappers' grades (dAUC >= -0.005): 7 of 7; the wrapper chosen for its tone does not order better (dAUC <= 0.005): 7 of 7
+      deepseek-v4-flash | dl21 | SiliconFlow -> Cohere: |ratio - 1| against the old provider: as is 0.141, tone 0.020, cut 0.023
+      deepseek-v4-flash | antique | SiliconFlow -> Cohere: |ratio - 1| against the old provider: as is 0.087, tone 0.026, cut 0.044
+      deepseek-v4.1-flash | dl21 | SiliconFlow -> Cohere: |ratio - 1| against the old provider: as is 0.005, tone 0.016, cut 0.013
+      deepseek-v4.1-flash | antique | SiliconFlow -> Cohere: |ratio - 1| against the old provider: as is 0.036, tone 0.017, cut 0.027
+    A5 change of provider: off by 0.05 or more as is in 2 of 4 units; there the cut brings the relevant set within 0.05 of the old one in 2 of 2 and is closer than the choice of tone in 0 of 2; where it is not off, the cut stays within 0.05 in 2 of 2
+
+- **A1：中。** E1 上的切分点比语气的选择更接近比值 1 的单元 6 / 7（例外是 qwen3.7-plus dl22：语气 0.115，切分点 0.202）；E1 的中位距离在界限之内的 6 / 7（antique 三个单元 0.059–0.064；dl21 三个单元 0.149–0.181；dl22 0.202，超出 0.20）。
+- **A2：中。** 七个单元的中性档都偏离 0.10 以上（0.261–0.590）。语气的选择去掉不到一半的 5 / 7（例外：qwen3.7-plus dl22 去掉 58%，deepseek-v4.1-flash dl21 去掉 54%）；切分点去掉一半以上的 6 / 7（例外：qwen3.7-plus dl22，26%）。
+- **A3：中，4 / 7。** 语气比安慰剂近 0.02 以上的是 dl21 的三个单元和 dl22；antique 的三个单元不是（差 0.008、−0.011、0.002）。
+- **A4：中。** 留出的查全率落在 0.90 ± 0.03 之内：切分点 7 / 7（0.894–0.902），语气的选择 2 / 7（中性档本来就在 0.885 左右的两个单元）。
+- **A5：未中。** 换服务商后不调就偏离 0.05 以上的两个单元（deepseek-v4-flash 的 dl21 0.141、antique 0.087）：切分点都调回 0.05 以内（0.023、0.044），但没有一个比语气的选择更近（0.020、0.026）。
+  不调时就在 0.05 以内的两个单元（deepseek-v4.1-flash，0.005、0.036），调了之后仍在 0.05 以内（0.013、0.027）。
+- **A6：中。** E1 的有序 AUC 比中性改写的等级高 0.027–0.057，7 / 7；因语气被选中的包装的 AUC 变化在 −0.006 到 +0.004 之间，7 / 7。
+
+按事先写下的读法：A1、A2、A4 成立，写"拿得到连续分数时在输出侧调，改提示只能沿同一条曲线挪动一小段"。要一并写明的：
+
+- 区间很宽。dl21 上 E1 的留出距离的 5–95% 区间是 0.01–0.45（qwen3.7-plus）、0.02–0.49（deepseek-v4-flash）、0.02–0.47（deepseek-v4.1-flash）；antique 上是 0.01–0.18。
+  不调的中性档在 dl21 上的区间同样宽（qwen3.7-plus 0.15–0.55，deepseek-v4-flash 0.40–0.91），而它没有任何要选的设置：这里的不确定性先来自留出的一半只有二十几个 query，再来自 200 个标签选出的设置不稳。
+  切分点比不调更差的划分占 17%（qwen3.7-plus dl21）、36%（dl22）、3–4%（两个 DeepSeek judge 的 dl21）、0%（antique）；语气的选择比不调更差的占 0–19%。
+- A1 的例外和 A5 的未中是同一件事：需要的移动不大、又落在语气够得到的方向上时，从少数几个包装里选一个与切分点一样近或更近。
+- 没有 token 概率时（只报告）：四级回答上的切法只有三种，gpt-5.6-sol dl21 上碰巧有一种落在目标附近（0.085），gemini-3.5-flash dl21 上没有（0.257，明确指令 0.125）；
+  0–100 回答上的切分点（gpt-5.6-sol）对齐时 0.163，查全优先时查全率 0.921、查准率 0.567（四级切法 0.980、0.454）。
+- 改提示的各族里（SiliconFlow 上两个 DeepSeek judge，只报告）：明确指令在 deepseek-v4.1-flash antique 上最近（0.079，中性 0.234），deepseek-v4-flash antique 上是其他措辞 0.228、明确指令 0.244（中性 0.340），短命令在 dl21 上最近（0.191、0.217）；
+  "其他措辞"的可调范围最大（比值到 2.74），靠的是 OF，代价是 AUC 最多低 0.114。
