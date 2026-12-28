@@ -162,3 +162,14 @@ models:
     subsample: 0.2
     n_runs: 1
     reasoning_effort: "none"              # GPT-5.1+ supports reasoning suppression
+
+  # ── round 8: a judge family not used before, with token probabilities ─────
+
+  - model_id: z-ai/glm-5.3-flash
+    tier: cheap
+    family: glm
+    round: 8
+    provider_order: ["parasail/fp8"]       # one endpoint of the provider (fp8); records carry "Parasail"
+    price_per_m_input: 0.15
+    price_per_m_output: 0.50
+    reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
