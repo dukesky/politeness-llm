@@ -4549,3 +4549,93 @@ primary：6 次出手，6 中。robust：12 次出手，12 中。没有未中，
 - **召回 0.80**：达标 0.70、0.76、0.99、0.82；中性和语气都是 0.00。F1 高 0.072 [0.043, 0.103]。
 - **精确率 0.80**：帮助不大。达标的划分：中性 0.00、0.53、0.64、0.91，操作步骤 0.60、0.65、0.63、0.74；qwen3.7-plus 上反而变差。精确率平均高 0.025 [−0.003, 0.059]。
 - **并列读法（等级 ≥ 1 算相关，四个 judge 都偏宽）**：集合大小的误差从 1.17、1.22、1.46、0.56 降到 0.09–0.10，最好的语气是 0.83、1.06、1.13、0.42；召回 0.90 在中性提示词下多数已经达标，这时操作步骤基本不动它（qwen3.7-plus 从 0.45 到 0.92）。
+
+# Round 9 预登记 — 更大的 judge，以及用 judge 给新系统带来的文档补标签
+
+登记日期：2026-12-29。本登记在 Round 9 的任何 API 调用之前提交。
+代码：scripts/round9_pairs.py、round9_collect.py、round9_analysis.py，src/collect.py 加 `--runs`（git 3bcdbc4）。
+采集上限 80 美元，由采集脚本按记录的 usage.cost 执行；194,453 次调用，估计 61.4 美元。停止日期 2027-01-08。
+
+## 为什么做
+
+1. 操作步骤（scripts/v21_recipe.py）目前只在低价 judge 上检验过。这里换两个更大的、没用过的家族，规则一行不改。
+2. 不给 token 概率的旗舰 judge，让它打 0–100 分，看这个分数能不能代替概率。
+3. 一个真实用途：评测集的标注池是旧系统做的，新系统带来没有标注的文档，由 judge 补标签。看调过宽严的 judge 能不能让新旧系统的差距更准。
+
+## 三部分
+
+| 部分 | judge | 数据 | 包装 | 调用 |
+|---|---|---|---|---|
+| main | mistralai/mistral-large-4-0（Mistral）、x-ai/grok-4.3（xAI），带 token 概率 | DL21、DL22、ANTIQUE、TREC-COVID 全部 pair | L1_a L2_a L3_a L3_b L3_c L4_a L5_a | 107,548 |
+| p100 | openai/gpt-5.6-sol（OpenAI）、anthropic/claude-opus-5（Anthropic），打 0–100 分 | 五个测试集已冻结的 40% 子样本；GPT 的 DL21 用 round 5 的记录 | L3_a_p100 | 7,302 |
+| holes | qwen/qwen3.7-plus（Alibaba）、deepseek/deepseek-v4-flash 和 v4.1-flash（Cohere），带概率 | TREC-COVID 第 5 轮，3,461 对 | 同 main 的 7 个 | 72,681 |
+| holes | main 的两个 judge | 同上 | L3_a | 6,922 |
+
+每个包装 1 次，都是已有的 prompt_id。三部分分开存放（round9/main、p100、holes）：holes 有 115 对也在 TREC-COVID 的 pair 文件里，实验主键没有测试集这一项。
+入口：Grok 排除 zdr 和 priority，GPT 排除 flex 和 fast，Opus 排除 fast；Mistral 只有一个入口。实收超过登记价格 15% 就停。
+每个 judge 在每个部分先试采 5 条，是正式记录的一部分，只看服务商、概率、回答长度和价格；不符合就停下报告。
+
+| 文件 | sha256 |
+|---|---|
+| inputs/pairs_dl21.jsonl | 04dff398d0a2ea82379b2c96af88bc96bad88eba37fb730bacd645fa87687fc9 |
+| inputs/pairs_dl22.jsonl | c820ab15215cca0be8325d404d85f7e65199f4844b94394d53da6f20b6d23937 |
+| inputs/pairs_antique.jsonl | 0b88a2bdad45a5592fe154b07c16173914a96e6e2595e3083658d5c4fc354e9d |
+| inputs/pairs_treccovid.jsonl | cd8af97807419420450d9e8313aa06a2f417387c72b1edb0dac6fa9c36826a56 |
+| inputs/pairs_treccovid5.jsonl | 66cb5f185103c4b5e96f517ac229c3268c62ff489558c89236ffff7eb978768f |
+| inputs/round9_runs.json | 5c47ec9b925d0442c2538bd1c37115aa573e71a095b8075515419e4168b8eb20 |
+| inputs/pairs_dl21_flagship40.jsonl | 1b039e42f38591caacfd39535dbcf03375c5e6c7cf458dac9432399cf53acb52 |
+| inputs/pairs_dl22_flagship40.jsonl | b925eb2b393ad269df2ad768b68b7f3cf273a0f6fa9468446c95ba58a64ca7ec |
+| inputs/pairs_antique_flagship40.jsonl | b8fe8ba776e15d21517ff6521947b45e229303cb31898d54511354ddbccff5ed |
+| inputs/pairs_treccovid_flagship40.jsonl | fa8fbeb6bccdda63da69e430d701da5ea8d4ebf9ede769f03c74daf72726d441 |
+| inputs/pairs_product23_flagship40.jsonl | 6176cdbde5c7df7fdc174a2cebe3ab341a8ddafcbac072751282cf247975b86a |
+| config/prompts.yaml | b4f75b1c517dac99f6d5afc37b06c1476c9570f2d0c2c64d755e2b1762f4adb1 |
+| config/prompts_round5b.yaml | 99297d8b273598a65473d31c81125c1d3297b6fd20dc1565a65072ca7d62f180 |
+| scripts/v21_recipe.py | d1b2b3d887c44c7bab876bd6ded7dc442268bc634463ae40d9d0d8c28217a28c |
+| config/models.yaml | d1712281b7ae2ec8592bad579132c7f260cebf4ac6a764a8a0d548b7bc429e7c |
+| src/collect.py | e350a619bbd222788fb212d65584e00eae3f9a8896808f488e2b6b85b62d10a8 |
+
+## holes 的系统和 pair
+
+- NIST 公布了 28 个队的 126 份第 5 轮结果。每队取列表里第一份标为 automatic 且进入标注池的，得 18 份。
+- 系统说明里提到神经模型（重排、编码器、神经扩展，或含有这类结果的融合）的算新系统，其余算旧系统。分类只看说明文字。
+- 前 10 名里既有标注又有摘要的文档不到 80% 的去掉：uab.base、r5.d2q.fusion1、DoRA_NO_Judgments_1k。剩旧 8 份、新 7 份。
+- pair 是这 15 份前 10 名里有标注、有摘要的文档：旧池 2,393 对，洞 1,068 对。没有标注或摘要的文档从所有系统的列表里去掉。
+- query 用话题的 question 字段，段落是标题加摘要，做法与 round 3 相同。
+
+## 已经看过的
+
+- 两个大 judge：没有见过任何回答。
+- GPT-5.6-sol 在 DL21 上的 0–100 分和结果见过，那个单元照样报告，不计入 F1、F2 的判定。两个旗舰在五个测试集上的四级打分结果都见过。
+- holes：三个低价 judge 在 TREC-COVID 另一批 pair 上偏严（round 7），其中 115 对与这里相同。这批系统的人工结果看过：NDCG@10 新 .684、旧 .530，差距 +.153；洞当作不相关时差距变成 −.034，不计时 +.016。80% 的门槛是看过各系统的标注覆盖率之后定的。
+- 同类实验在 DL21 上用旧记录试过，judge 偏松，中性 judge 把差距放大，调整后四个里三个接近真实差距。
+
+## 定义
+
+- 相关：人工等级 ≥ 2（ANTIQUE 原始等级 ≥ 3，TREC-COVID ≥ 1）；judge 等级 ≥ 2。
+- 误差、200 对标注、500 次划分、达标（差距不超过 0.02）与 round 8 相同。单元 = 一个 judge 在一个测试集上。
+- p100：操作步骤里读期望等级的地方换成 0–100 分；中性等级和语气包装用主表已有的记录。对照是同一批 pair 上只有等级的操作步骤。
+- holes：旧池用人工标签，洞用 judge 的标签。judge 的四级按 0,1,2,3 → 0,0,1,2 折成人工的三级（主读法），0,1,1,2 并列报告。
+  - 中性：L3_a 的等级。最好的语气：200 对标注上大小最接近人工的包装。
+  - 操作步骤：200 对标注从旧池随机抽；中性的大小误差在标注上不超过 0.05 就不动，否则在期望等级上放两条分界，使标注里每条以上的对数等于人工的对数。抽 500 次。
+  - 差距误差 = 补完标签后（新系统平均 − 旧系统平均）NDCG@10，减去全部用人工标签的同一差距。主要指标是它的绝对值，500 次的中位数；区间由重抽话题得到。
+- 缺失的回答：main 里，7 个包装有任何一个没有等级，或中性回答没有概率，就去掉那个 pair；p100 里去掉没有分数的 pair；holes 里没有等级的当作 0 级，没有概率的用等级本身代替期望等级。Qwen3.7-Plus 的 L4_a 在 round 7 有 6% 的回答没有等级，这里预计相同。
+
+## 预测
+
+| | 预测 | 算成立 |
+|---|---|---|
+| A1 大 judge，集合大小 | 操作步骤的误差小于中性提示词 | 中性误差 > 0.15 的单元里，至少 3/4 更小且 ≤ 0.15 |
+| A2 大 judge，召回率 0.90 | 能达到目标 | 8 个单元里至少 6 个在至少 2/3 的划分里达标 |
+| A3 大 judge，对比最好的语气 | 操作步骤的集合大小误差更小 | 中性误差 > 0.15 的单元里至少 3/4 |
+| F1 0–100 分，集合大小 | 误差小于中性等级 | 9 个单元里至少 6 个，且平均更小 |
+| F2 0–100 分，召回率 0.90 | 能达到目标，精确率高于只用等级的操作步骤 | 9 个单元里至少 6 个在至少 2/3 的划分里达标，且平均精确率更高 |
+| H1 补洞，中性 judge | 低估新系统，差距偏小 | 5 个 judge 里至少 4 个的差距误差 < 0 |
+| H2 补洞，操作步骤 | 差距误差的绝对值小于中性 judge | 至少 4 个 judge 更小，且平均差的 95% 区间小于 0 |
+| H3 补洞，对比不用 judge | 小于"洞当作不相关"和"洞不计" | 5 个 judge 都成立 |
+
+A1、A3 没有中性误差 > 0.15 的单元时记"没有检验到"。
+只报告，不预测：精确率 0.80、召回率 0.80、F1；每个话题的误差；系统排序的 Kendall tau；全部标签都用 judge 时的差距；随机留出 4 个系统当新系统（200 次）；另一种折法；语气档的 κ（符号规则的出手在 Step B 登记）。
+
+## 之后的流程
+
+Step A（scripts/round9_analysis.py stepa，不对照标签）→ Step B 登记符号规则的出手并提交 → Step C（stepc）。结果不论成立与否都写进论文；不根据这一轮回头改操作步骤；不为了结果追加采集。
