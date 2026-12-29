@@ -577,7 +577,7 @@ def selftest(args) -> None:
         if args.show:
             print(buf.getvalue())
         json.dumps(res, default=float)
-        one = d / "round9" / "main" / "raw" / rc.rc5.slug(rc.GROK) / "L4_a__run1.jsonl"
+        one = d / "round9" / "main" / "raw" / rc.rc5.slug(rc.NEMO) / "L4_a__run1.jsonl"
         full = one.read_text()
         one.write_text("".join(full.splitlines(True)[:900]))
         cut = incomplete(d)

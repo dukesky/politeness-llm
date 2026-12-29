@@ -1,12 +1,16 @@
 """Round 9: plan and drive the collection.  Three parts, each in its own subtree of $DATA_DIR/round9.
 
     main   two larger judges with token probabilities, of families not used before
-           (mistralai/mistral-large-4-0, x-ai/grok-4.3); all pairs of dl21, dl22, antique, treccovid;
+           (z-ai/glm-5.2, nvidia/nemotron-3-ultra-550b-a55b); all pairs of dl21, dl22, antique, treccovid;
            seven tone wrappers (L1_a L2_a L3_a L3_b L3_c L4_a L5_a)
     holes  the pairs of scripts/round9_pairs.py (TREC-COVID round 5): the three low-cost judges with
            token probabilities, the same seven wrappers; the two larger judges, L3_a only
     p100   gpt-5.6-sol and claude-opus-5 answer on 0-100 (L3_a_p100, a wrapper of round 5), on the
            frozen 40% pairs of dl22, antique, treccovid, product23, and claude-opus-5 also on dl21
+
+The two larger judges first registered (mistralai/mistral-large-4-0, x-ai/grok-4.3) failed the trial:
+one cannot run without reasoning, the other returns no token probabilities.  The ten trial records of
+the second stay on disk, count toward the cap and are not used.
 
 One run of each.  No wrapper is new; the rubric and the experiment key are unchanged.  The parts are
 kept apart on disk because 115 pairs of `holes` are also pairs of treccovid and the key has no field
@@ -20,7 +24,7 @@ cap can be lowered, never raised.
     python scripts/round9_collect.py plan  --data-dir $DATA_DIR
     python scripts/round9_collect.py dry   --data-dir $DATA_DIR      # 5 calls per judge and part, then `check`
     python scripts/round9_collect.py check --data-dir $DATA_DIR      # providers, probabilities, prices; no grade is compared with a label
-    python scripts/round9_collect.py drive --data-dir $DATA_DIR [--parts holes] [--judges grok] [--cap 80]
+    python scripts/round9_collect.py drive --data-dir $DATA_DIR [--parts holes] [--judges glm] [--cap 80]
     python scripts/round9_collect.py selftest
 """
 from __future__ import annotations
@@ -51,10 +55,11 @@ MAX_COMPLETION = 20         # mean completion tokens; more means the judge reaso
 MAX_PRICE = 1.15            # recorded cost over the cost of the same tokens at the registered prices; more means another endpoint
 
 QWEN, V4, V41, GPT, OPUS = rc5.QWEN, rc5.V4, rc5.V41, rc5.GPT, rc5.OPUS
-MISTRAL, GROK = "mistralai/mistral-large-4-0", "x-ai/grok-4.3"
-LARGE, CHEAP, FLAG = (MISTRAL, GROK), (QWEN, V4, V41), (GPT, OPUS)
+GLM, NEMO = "z-ai/glm-5.2", "nvidia/nemotron-3-ultra-550b-a55b"
+DROPPED = ("mistralai/mistral-large-4-0", "x-ai/grok-4.3")     # failed the trial
+LARGE, CHEAP, FLAG = (GLM, NEMO), (QWEN, V4, V41), (GPT, OPUS)
 # judge -> (provider passed to the collector or None for the one of config/models.yaml, provider expected in the records)
-JUDGES = {MISTRAL: (None, "Mistral"), GROK: (None, "xAI"), QWEN: (None, "Alibaba"), V4: ("Cohere", "Cohere"), V41: ("Cohere", "Cohere"), GPT: (None, "OpenAI"), OPUS: (None, "Anthropic")}
+JUDGES = {GLM: (None, "StreamLake"), NEMO: (None, "Fireworks"), QWEN: (None, "Alibaba"), V4: ("Cohere", "Cohere"), V41: ("Cohere", "Cohere"), GPT: (None, "OpenAI"), OPUS: (None, "Anthropic")}
 WRAPPERS = ("L3_a", "L1_a", "L5_a", "L3_b", "L3_c", "L2_a", "L4_a")
 NEUTRAL, P100 = "L3_a", "L3_a_p100"
 FULL, SUB = ("dl21", "dl22", "antique", "treccovid"), ("dl21", "dl22", "antique", "treccovid", "product23")
@@ -69,8 +74,8 @@ N_PAIRS = {"pairs_dl21.jsonl": 1551, "pairs_dl22.jsonl": 2146, "pairs_antique.js
 
 # USD per million tokens (input, output), completion tokens per call, prompt tokens relative to the
 # DeepSeek tokenizer (measured for qwen3.7-plus, assumed for the others); prompt tokens by collection.
-# Prices: public list, 2026-12-28 (the entry of gpt-5.6-sol in config/models.yaml holds an older, lower one).
-PRICE = {V4: (0.07, 0.14, 7, 1.0), V41: (0.195, 0.66, 7, 1.0), QWEN: (0.40, 1.60, 6, 1.09), MISTRAL: (0.70, 2.10, 8, 1.1), GROK: (1.25, 2.50, 8, 1.1), GPT: (5.0, 30.0, 10, 1.1), OPUS: (5.0, 25.0, 12, 1.45)}
+# Prices: public list, 2026-12-28, the two larger judges 2026-12-29 (the entry of gpt-5.6-sol in config/models.yaml holds an older, lower one).
+PRICE = {V4: (0.07, 0.14, 7, 1.0), V41: (0.195, 0.66, 7, 1.0), QWEN: (0.40, 1.60, 6, 1.09), GLM: (0.613, 1.927, 8, 1.1), NEMO: (0.60, 2.40, 8, 1.1), GPT: (5.0, 30.0, 10, 1.1), OPUS: (5.0, 25.0, 12, 1.45)}
 TOKENS = {"dl21": 215, "dl22": 215, "antique": 205, "treccovid": 437, "product23": 440, rp.DATASET: 440}
 
 
@@ -167,7 +172,7 @@ def faults(recs: dict, parts=None, judges=None, need_records: bool = False) -> l
         odd = {k for k in a["by"] if k[0] not in dss or k[1] not in wrappers}
         if odd:
             out.append(f"{name}: records outside the plan {sorted(odd)[:3]}")
-    return out + [f"{k}: not in the plan" for k in recs if k not in planned()]
+    return out + [f"{k}: not in the plan" for k in recs if k not in planned() and k[1] not in DROPPED]
 
 
 def registered(data_dir: Path, pred: str | None = None) -> str:
@@ -323,7 +328,7 @@ def selftest() -> None:
     check(all([q for q in ids[f] if p in q] == [p] for p, f in [(w, MAIN) for w in WRAPPERS] + [(P100, R5B)]), "each wrapper id selects exactly one wrapper of its file")
     models = {m["model_id"]: m for m in yaml.safe_load(open(REPO / "config" / "models.yaml", encoding="utf-8"))["models"]}
     check(all([k for k in models if j in k] == [j] for j in JUDGES) and all(models[j]["reasoning_mode"] == "disabled" for j in LARGE)
-          and set(models[GROK]["provider_ignore"]) == {"xai/zdr", "xai/priority", "xai/zdr/priority"} and "openai/fast" in models[GPT]["provider_ignore"] and all((models[j]["price_per_m_input"], models[j]["price_per_m_output"]) == PRICE[j][:2] for j in LARGE),
+          and models[NEMO]["provider_ignore"] == ["fireworks/spot"] and models[GLM]["provider_order"] == ["streamlake/fp8"] and not set(DROPPED) & set(models) and "openai/fast" in models[GPT]["provider_ignore"] and all((models[j]["price_per_m_input"], models[j]["price_per_m_output"]) == PRICE[j][:2] for j in LARGE),
           "the seven judges are in config/models.yaml, each id selects one model, the other endpoints are excluded")
     src = (REPO / "src" / "collect.py").read_text(encoding="utf-8")
     check('"--runs"' in src and "args.runs or model.get" in src, "the collector takes the number of runs")
@@ -340,7 +345,7 @@ def selftest() -> None:
         check(tot + RESERVE < CAP_MAX, f"the estimate ({tot:.2f} USD) and the reserve fit under {CAP_MAX:.0f} USD")
         arg = lambda x, k: x[x.index(k) + 1] if k in x else None
         cmd = {(c["part"], c["judge"], c["dataset"], c["prompt_id"]): rc5.collect_cmd(c, d, False) for c in ch}
-        a, b, e = cmd["p100", OPUS, "dl21", P100], cmd["holes", V4, rp.DATASET, "L1_a"], cmd["main", GROK, "antique", "L5_a"]
+        a, b, e = cmd["p100", OPUS, "dl21", P100], cmd["holes", V4, rp.DATASET, "L1_a"], cmd["main", NEMO, "antique", "L5_a"]
         check(arg(a, "--prompts-file") == R5B and "--logprobs" not in a and arg(a, "--pairs").endswith("pairs_dl21_flagship40.jsonl") and arg(a, "--data-dir") == str(d / "round9" / "p100")
               and arg(b, "--provider") == "Cohere" and arg(b, "--logprobs") == "5" and arg(e, "--pairs").endswith("pairs_antique.jsonl") and "--provider" not in e, "commands: wrapper files, pair files, providers, subtrees")
         check(("p100", GPT, "dl21", P100) not in cmd, "gpt-5.6-sol is not asked again on dl21")
@@ -359,14 +364,19 @@ def selftest() -> None:
             put(*k)
         recs = scan(d)
         check(len(recs) == 9 and not faults(recs, need_records=True) and recs["p100", GPT]["answered"] == 5, "trial records of the nine judge-part pairs pass; a 0-100 answer counts as answered; a torn last line is skipped")
+        old = d / "round9" / "main" / "raw" / rc5.slug(DROPPED[1]) / "L3_a__run1.jsonl"
+        old.parent.mkdir(parents=True)
+        old.write_text(json.dumps({"model_id": DROPPED[1], "dataset": "dl21", "provider": "xAI", "parse_ok": True, "usage": {"cost": 0.5}}) + "\n")
+        more = scan(d)
+        check(not faults(more, need_records=True) and abs(spent(more) - spent(recs) - 0.5) < 1e-9, "trial records of a dropped judge count toward the cap and are no fault")
         check(tot * .97 < estimate_left(d, recs) < tot * 1.6, "what is left is never priced below the estimate while the records are few")
-        put("main", GROK, price=2.0)
-        put("holes", GROK, reason=40)
-        put("main", MISTRAL, glp=None)
+        put("main", NEMO, price=2.0)
+        put("holes", NEMO, reason=40)
+        put("main", GLM, glp=None)
         put("holes", V4, prov="Baidu")
         put("p100", OPUS, ds="dbpedia")
         bad = " ".join(faults(scan(d)))
-        check(all(x in bad for x in ("charged 2.00 times", "200 reasoning tokens", f"main {MISTRAL}: token probabilities in 0 of 5", "Baidu", "outside the plan")) and V41 not in bad, "another endpoint's price, reasoning, missing probabilities, another provider and an unplanned collection are faults")
+        check(all(x in bad for x in ("charged 2.00 times", "200 reasoning tokens", f"main {GLM}: token probabilities in 0 of 5", "Baidu", "outside the plan")) and V41 not in bad, "another endpoint's price, reasoning, missing probabilities, another provider and an unplanned collection are faults")
         check("no records" in " ".join(faults({}, need_records=True)), "a judge without trial records is refused by drive")
         shas = "\n".join([sha256(REPO / f) for f in FROZEN] + [sha256(d / "inputs" / f) for f in (*N_PAIRS, rp.RUNS_NAME)])
         check(registered(d, f"x\n{REG_HEADING} — y\n{shas}\n") == "" and REG_HEADING in registered(d, f'as in "{REG_HEADING}"\n{shas}') and MAIN in registered(d, f"{shas}\n{REG_HEADING}\n")
@@ -387,7 +397,7 @@ def selftest() -> None:
                 put(*k)
             check("STOP before the cap" in refuses(cap=3.05, parts="holes"), "drive stops before the cap is crossed and sends nothing for that chunk")
             check("unknown part" in refuses(parts="hole"), "an unknown part is refused")
-            put("main", GROK, price=1.1, ct=20)
+            put("main", NEMO, price=1.1, ct=20)
             put("p100", OPUS, n=2000, price=20.0)
             check("whole round does not fit" in refuses(), "drive refuses the round when the recorded cost would break the ceiling")
         finally:

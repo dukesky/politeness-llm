@@ -179,23 +179,23 @@ models:
 
   # ── round 9: two larger judges with token probabilities ──────────────────
 
-  - model_id: mistralai/mistral-large-4-0
+  - model_id: z-ai/glm-5.2
     tier: large
-    family: mistral
+    family: glm
     round: 9
-    provider_order: ["mistral"]            # Mistral official (its only endpoint is mistral/zdr); records carry "Mistral"
-    price_per_m_input: 0.70
-    price_per_m_output: 2.10
+    provider_order: ["streamlake/fp8"]     # the only StreamLake endpoint; records carry "StreamLake"
+    price_per_m_input: 0.613
+    price_per_m_output: 1.927
     n_runs: 1
     reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
 
-  - model_id: x-ai/grok-4.3
+  - model_id: nvidia/nemotron-3-ultra-550b-a55b
     tier: large
-    family: grok
+    family: nemotron
     round: 9
-    provider_order: ["xai"]                # xAI official; records carry "xAI"
-    provider_ignore: ["xai/zdr", "xai/priority", "xai/zdr/priority"]   # "xai" alone would match these too
-    price_per_m_input: 1.25
-    price_per_m_output: 2.50
+    provider_order: ["fireworks"]          # the regular endpoint; records carry "Fireworks"
+    provider_ignore: ["fireworks/spot"]    # "fireworks" alone would also match the spot endpoint
+    price_per_m_input: 0.60
+    price_per_m_output: 2.40
     n_runs: 1
     reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
