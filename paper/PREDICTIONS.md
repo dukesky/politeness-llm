@@ -4385,3 +4385,62 @@ TREC-COVID 一行的中性档比值是主读法 / 并列读法。
   TREC-COVID 并列读法下的两个 DeepSeek judge（1.62、1.78）远在最高点（1.09–1.12）之外，收紧到 1.0 是往高处走，重合度上升；qwen3.7-plus（1.35）两边差不多高，不升不降。
   决定方向的是中性档相对最高点的位置，不是比值本身。
 - 限制：曲线上的集合是按期望等级切出来的，中性档的集合是硬等级给出的，两者在同一比值下不是同一个集合；全部 pair，没有留出，没有区间。这是事后的描述，用来说明上面的结果，不是检验。
+
+---
+
+# Round 8 预登记 — 在一个没用过的测试集上，把调整裁判宽严的操作步骤原样跑一遍
+
+登记日期：2026-12-28。本登记在 Round 8 的任何 API 调用之前提交。盲态：blind，没有见过这四个 judge 在这个测试集上的任何回答。
+代码：scripts/round8_pairs.py、round8_collect.py、round8_analysis.py（git face296）。
+采集上限 40 美元，由采集脚本按记录的 usage.cost 执行；456,000 次调用，按每次 440 个输入 token 估计 37.6 美元，按 300 个约 26 美元。
+
+## 为什么做
+
+操作步骤（scripts/v21_recipe.py）是看过前几轮的记录之后定下来的。这一轮检验它在一个新的测试集和一个新的 judge 家族上是否成立。规则一行不改。
+
+## 数据
+
+DBpedia-Entity v2（BEIR 副本，官方 test 部分 400 个 query），实体名加简短摘要；人工等级 0–2。每个 query 随机抽 5 对，不按人工等级分层，共 2,000 对，seed 42。
+
+| 文件 | sha256 |
+|---|---|
+| inputs/pairs_dbpedia.jsonl | 13e89b39bb0c5b2b9cf6d3b9ef96258d8127fa1210b56211e32d524aa95aab4c |
+| config/prompts.yaml | b4f75b1c517dac99f6d5afc37b06c1476c9570f2d0c2c64d755e2b1762f4adb1 |
+| config/prompts_control.yaml | e1a3d73049c7bfe442f4ffedbaf24b58db9900cae2552ddec758d3b26d213b47 |
+| config/prompts_round5.yaml | 39829ae9899cc0cb11bbd482e93c49f382b7a480735c7c2e779441f656e1b838 |
+| scripts/v21_recipe.py | d1b2b3d887c44c7bab876bd6ded7dc442268bc634463ae40d9d0d8c28217a28c |
+
+## judge
+
+| judge | 服务商 | 包装 |
+|---|---|---|
+| deepseek/deepseek-v4-flash | Cohere | 33 |
+| deepseek/deepseek-v4.1-flash | Cohere | 33 |
+| z-ai/glm-5.3-flash（没用过的家族） | Parasail，fp8 | 33 |
+| qwen/qwen3.7-plus | Alibaba | 15 |
+
+33 = 十五个语气包装 + SL、SH、TI、NX、SB、SX 各三个；15 = 十五个语气包装。都是已有的 prompt_id。每个 2 次，取等级 token 的概率（top 5）。
+每个 judge 先试采 5 条（L3_a，文件的前 5 对，1 次），是正式记录的一部分，只看服务商、token 概率、回答长度和花费；不符合就停下报告。
+
+## 定义
+
+- 相关：人工等级 ≥ 1。judge 等级 ≥ 2 算相关（主读法，预测按它判定）；judge 等级 ≥ 1（并列读法）一并报告。
+- 误差：集合大小是 |judge 的相关数 / 人工的相关数 − 1|；召回率和精确率是离目标还差多少，差距不超过 0.02 算达标。
+- 200 对标注取自一半 query，在另一半上打分，500 次划分，取中位数。"只有等级"指同一批回答，不用 token 概率。
+- 偏严：中性提示词在全部 pair 上的比值 < 0.90。
+
+## 预测
+
+| | 预测 | 算成立 |
+|---|---|---|
+| P1 集合大小 | 操作步骤的误差小于中性提示词 | 中性误差 > 0.15 的每个 judge 都更小且 ≤ 0.15；四个 judge 平均差的 95% 区间（重抽 query，400 次）小于 0。没有这样的 judge 时记"没有检验到" |
+| P2 召回率 0.90 | 能达到目标 | 至少 3 个 judge 在至少 2/3 的划分里达标 |
+| P3 对比最好的语气 | 偏严的 judge，操作步骤的集合大小误差更小 | 每个偏严的 judge 都成立；没有偏严的 judge 时记"没有检验到" |
+| P4 标注的来源 | 用同一 judge 在旧测试集上定的切分点，误差比用本测试集 200 对标注定的大 | 三个老 judge 里至少 2 个（几个来源的中位数取平均） |
+| P5 只有等级 | 改措辞能缩小集合大小的误差，但不如移动切分点 | 三个跑 33 个包装的 judge 里至少 2 个两条都成立 |
+
+只报告，不预测：精确率 0.80、召回率 0.80、F1、其余拆步骤的读数、语气档的 κ（符号规则的出手在 Step B 登记）。
+
+## 之后的流程
+
+Step A（scripts/round8_analysis.py stepa，不对照标签）→ Step B 登记符号规则的出手并提交 → Step C（stepc）。结果不论成立与否都写进论文；不根据这一轮回头改操作步骤。
