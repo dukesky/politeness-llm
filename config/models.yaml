@@ -146,6 +146,7 @@ models:
     family: anthropic
     round: 2
     provider_order: ["Anthropic"]          # Anthropic official — closed-source, full precision
+    provider_ignore: ["anthropic/fast"]    # added for round 9: the regular endpoint only
     price_per_m_input: 5.00
     price_per_m_output: 25.00
     subsample: 0.2
@@ -157,6 +158,7 @@ models:
     family: openai
     round: 2
     provider_order: ["OpenAI"]             # OpenAI official — closed-source, full precision
+    provider_ignore: ["openai/flex", "openai/fast"]   # added for round 9: the regular endpoint only
     price_per_m_input: 2.00
     price_per_m_output: 10.00
     subsample: 0.2
@@ -173,4 +175,27 @@ models:
     provider_ignore: ["fireworks/spot"]    # "fireworks" alone would also match the spot endpoint
     price_per_m_input: 0.07
     price_per_m_output: 0.281
+    reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
+
+  # ── round 9: two larger judges with token probabilities ──────────────────
+
+  - model_id: mistralai/mistral-large-4-0
+    tier: large
+    family: mistral
+    round: 9
+    provider_order: ["mistral"]            # Mistral official (its only endpoint is mistral/zdr); records carry "Mistral"
+    price_per_m_input: 0.70
+    price_per_m_output: 2.10
+    n_runs: 1
+    reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
+
+  - model_id: x-ai/grok-4.3
+    tier: large
+    family: grok
+    round: 9
+    provider_order: ["xai"]                # xAI official; records carry "xAI"
+    provider_ignore: ["xai/zdr", "xai/priority", "xai/zdr/priority"]   # "xai" alone would match these too
+    price_per_m_input: 1.25
+    price_per_m_output: 2.50
+    n_runs: 1
     reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT

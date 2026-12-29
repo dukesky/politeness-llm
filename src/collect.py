@@ -317,6 +317,9 @@ async def main():
                          "provider_order of config/models.yaml (allow_fallbacks stays "
                          "False; models.yaml is not changed). Refused if --data-dir "
                          "already holds records of that model from another provider")
+    ap.add_argument("--runs", type=int, default=None, metavar="N",
+                    help="repeats per (model, prompt, pair) instead of the n_runs of "
+                         "config/models.yaml")
     args = ap.parse_args()
 
     prompts = load_yaml(args.prompts_file)
@@ -384,7 +387,7 @@ async def main():
 
     tasks = []
     for model, variant, pair in product(models, variants, pairs):
-        model_runs = 1 if args.dry_run else model.get("n_runs", cfg["n_runs"])
+        model_runs = 1 if args.dry_run else args.runs or model.get("n_runs", cfg["n_runs"])
         for run in range(1, model_runs + 1):
             if key(model["model_id"], variant["prompt_id"],
                    pair["qid"], pair["docid"], run) not in done:
