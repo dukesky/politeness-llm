@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Round 9: the recipe on two larger judges (part main), a 0-100 answer in place of token
-probabilities (part p100), and judge labels for the documents a new kind of system brings (part holes).
+"""Round 9: the recipe on a larger judge (part main), a 0-100 answer in place of token probabilities
+(part p100), the same for a newer flagship asked once each way (part flag6), and judge labels for the
+documents a new kind of system brings (part holes).
 
-Registered in paper/PREDICTIONS.md under "# Round 9 预登记".
+Registered in paper/PREDICTIONS.md under "# Round 9 预登记" and the two notes appended to it.
 
     stepa     blind: counts, providers, token probabilities, drifts, the calls of the sign rule, the
               share judged relevant against the assessors' share.  No grade is compared with the
               label of its pair.
     stepc     refuses until "# Round 9 Step B 登记" is a line of paper/PREDICTIONS.md.
               [K] kappa by tone level against the calls of the sign rule (part main)
-              [A] scripts/v21_recipe.py as it is, on 2 judges x 4 collections
+              [A] scripts/v21_recipe.py as it is, on 1 judge x 4 collections
               [F] the same rule with the 0-100 answer where the rule reads the expected grade; the
                   neutral grades and the tone wrappers are the stored ones of the main table
+              [G] gpt-6-sol: one neutral grade and one 0-100 answer per pair, no tone wrapper; beside it
+                  gpt-5.6-sol on the same pairs, with the first of its neutral grades only
               [H] the holes of a TREC-COVID pool filled by the judge
               [P] the registered predictions
     selftest
@@ -29,6 +32,7 @@ import argparse
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -64,7 +68,7 @@ def load(data_dir: Path, part: str) -> pd.DataFrame:
                     r = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                x = rc.fine_value(r.get("raw_output"), "p100") if part == "p100" else None
+                x = rc.fine_value(r.get("raw_output"), "p100") if r.get("prompt_id") == rc.P100 else None
                 rows.append({**r7.record_row(r), "fine": np.nan if x is None else x})
     df = pd.DataFrame(rows)
     if df.empty:
@@ -139,6 +143,16 @@ def unit_fine(stored: pd.DataFrame, d: pd.DataFrame, judge: str, ds: str) -> tup
     x = np.array([fine[tuple(k.split("\t"))] for k in u["key"]])
     with_fine = {**u, "knobs": {**u["knobs"], E1: {"kind": "cut", "score": x, "default": 50.0, "dauc": 0.0, "calls_per_labelled_pair": 0, "calls_per_pair": 1, "values": int(len(np.unique(x)))}}}
     return with_fine, {**u, "label": u["label"].replace("0-100", "grades only")}
+
+
+def unit_once(grade: pd.DataFrame, fine: pd.DataFrame, judge: str, ds: str, only=None) -> dict:
+    """Part flag6: one neutral grade per pair, and one 0-100 answer where the rule reads the expected grade.
+    Pairs without either are left out; ``only`` restricts the unit to the pairs of another one."""
+    g = grade[(grade.prompt_id == rc.NEUTRAL) & (grade.run == 1)]
+    if only is not None:
+        g = g[(g.qid + "\t" + g.docid).isin(set(only))]
+    u = unit_fine(g, fine, judge, ds)[0]
+    return {**u, "label": u["label"].replace("0-100", "one grade, 0-100")}
 
 
 def stored_grades(data_dir: Path) -> pd.DataFrame:
@@ -326,8 +340,8 @@ def holes(data_dir: Path, df: pd.DataFrame, boot: int) -> dict:
 
 # ───────────────────────────── predictions ─────────────────────────────
 
-def verdicts(A: dict, IA: dict, F: dict, FG: dict, H: dict) -> dict:
-    """A: unit -> summary (main); IA: intervals of A by collection; F, FG: unit -> summary with the 0-100 answer and with grades only; H: judge -> holes (primary)."""
+def verdicts(A: dict, IA: dict, F: dict, FG: dict, N: dict, H: dict) -> dict:
+    """N: unit -> summary (flag6, gpt-6-sol).  A: unit -> summary (main); IA: intervals of A by collection; F, FG: unit -> summary with the 0-100 answer and with grades only; H: judge -> holes (primary)."""
     d = lambda s, v, need="align": s["rows"][f"{need} | {v}"]["distance"][0]
     met = lambda s, v="recipe", need="recall 0.9": s["rows"][f"{need} | {v}"]["met"]
     out = {}
@@ -346,13 +360,20 @@ def verdicts(A: dict, IA: dict, F: dict, FG: dict, H: dict) -> dict:
     n = sum(met(F[u]) >= SHARE for u in new)
     p, q = (float(np.mean([S[u]["rows"]["recall 0.9 | recipe"]["precision"][0] for u in new])) for S in (F, FG))
     out["F2"] = ("holds" if n >= 2 / 3 * len(new) and p > q else "does not hold", f"recall .90 reached in two thirds of the splits: {n} of {len(new)} units; precision there {p:.3f}, with the mean of three neutral grades {q:.3f}")
+    n = sum(d(N[u], "neutral") > OFF for u in N)
+    out["G1"] = ("holds" if n >= 3 else "does not hold", f"units whose neutral grades miss the size by more than {OFF}: {n} of {len(N)}; " + ", ".join(f"{u.split(' | ')[1]} {d(N[u], 'neutral'):.3f} (ratio {N[u]['neutral']['ratio']:.2f})" for u in N))
+    n = sum(d(N[u], "recipe") < d(N[u], "neutral") for u in N)
+    x, y = (float(np.mean([d(N[u], v) for u in N])) for v in ("recipe", "neutral"))
+    out["G2"] = ("holds" if n >= 4 and x < y else "does not hold", f"size error with the 0-100 answer below the neutral grade's: {n} of {len(N)} units; mean {x:.3f} against {y:.3f}")
+    n = sum(met(N[u]) >= SHARE for u in N)
+    out["G3"] = ("holds" if n >= 4 else "does not hold", f"recall .90 reached in two thirds of the splits: {n} of {len(N)} units")
     g = lambda j, f, k="abs_gap_error": H[j]["fills"][f][k]
     n = sum(g(j, "neutral", "gap_error") < 0 for j in H)
-    out["H1"] = ("holds" if n >= 4 else "does not hold", f"the neutral judge makes the gap too small: {n} of {len(H)} judges; " + ", ".join(f"{short(j)} {g(j, 'neutral', 'gap_error'):+.3f}" for j in H))
+    out["H1"] = ("holds" if n >= .75 * len(H) else "does not hold", f"the neutral judge makes the gap too small: {n} of {len(H)} judges; " + ", ".join(f"{short(j)} {g(j, 'neutral', 'gap_error'):+.3f}" for j in H))
     n = sum(g(j, "recipe") < g(j, "neutral") for j in H)
     z = np.mean([H[j]["_boot"]["recipe"] - H[j]["_boot"]["neutral"] for j in H], axis=0)
     iv = [float(np.mean([g(j, "recipe") - g(j, "neutral") for j in H])), float(np.quantile(z, .025)), float(np.quantile(z, .975))]
-    out["H2"] = ("holds" if n >= 4 and iv[2] < 0 else "does not hold", f"|gap error| of the recipe below the neutral judge's: {n} of {len(H)} judges; mean difference {iv[0]:+.4f} [{iv[1]:+.4f}, {iv[2]:+.4f}]; recipe / neutral " + ", ".join(f"{short(j)} {g(j, 'recipe'):.3f} / {g(j, 'neutral'):.3f}" for j in H))
+    out["H2"] = ("holds" if n >= .75 * len(H) and iv[2] < 0 else "does not hold", f"|gap error| of the recipe below the neutral judge's: {n} of {len(H)} judges; mean difference {iv[0]:+.4f} [{iv[1]:+.4f}, {iv[2]:+.4f}]; recipe / neutral " + ", ".join(f"{short(j)} {g(j, 'recipe'):.3f} / {g(j, 'neutral'):.3f}" for j in H))
     n = sum(g(j, "recipe") < min(g(j, "not relevant"), g(j, "left out")) for j in H)
     out["H3"] = ("holds" if n == len(H) else "does not hold", f"|gap error| of the recipe below both ways of doing without a judge: {n} of {len(H)} judges")
     return out
@@ -373,9 +394,11 @@ def cmd_stepa(args) -> None:
                 print(f"\n### {part} | {judge} | {ds}\n- records {len(d)} / {n}, providers {sorted(set(d.provider))} (registered {rc.JUDGES[judge][1]}), finish_reason {d.finish_reason.value_counts().to_dict()}, cost {d.cost.sum():.2f} USD")
                 if d.empty:
                     continue
-                if part == "p100":
-                    x = d.fine.dropna()
-                    print(f"- answers with a number 0-100 {d.fine.notna().mean():.4f}; mean {x.mean():.1f}, distinct values {x.nunique()}, quartiles {' / '.join(f'{v:.0f}' for v in x.quantile([.25, .5, .75]))}")
+                if rc.P100 in wrappers:
+                    y = d[d.prompt_id == rc.P100].fine
+                    x, d = y.dropna(), d[d.prompt_id != rc.P100]
+                    print(f"- answers with a number 0-100 {y.notna().mean():.4f}; mean {x.mean():.1f}, distinct values {x.nunique()}, quartiles {' / '.join(f'{v:.0f}' for v in x.quantile([.25, .5, .75]))}")
+                if d.empty:
                     continue
                 print(f"- parse_ok {d.parse_ok.mean():.4f}, an expected grade from the token probabilities {d.egrade.notna().mean():.4f}, mean probability of the likeliest grade {d.pmax.mean():.3f}")
                 print("- wrapper (records / parse_ok / mean raw grade / median answer length): " + "; ".join(f"{p} {len(g)} / {g.parse_ok.mean():.4f} / {pd.to_numeric(g.score, errors='coerce').mean():.3f} / {g.out_len.median():.0f}" for p, g in d.groupby("prompt_id")))
@@ -386,7 +409,7 @@ def cmd_stepa(args) -> None:
 
 
 def analyse(data_dir: Path, boot: int, workers: int) -> dict:
-    res = {"kappa": {}, "main": {}, "main_intervals": {}, "p100": {}, "p100_grades": {}, "p100_intervals": {}}
+    res = {"kappa": {}, "main": {}, "main_intervals": {}, "p100": {}, "p100_grades": {}, "p100_intervals": {}, "flag6": {}, "flag6_earlier": {}, "flag6_intervals": {}}
     df = load(data_dir, "main")
     print("\n[K] kappa by tone level (linear weights); dk = kappa(level) - kappa(L3)")
     units = {}
@@ -397,7 +420,7 @@ def analyse(data_dir: Path, boot: int, workers: int) -> dict:
             res["kappa"][f"{judge} | {ds}"] = k
             print(f"  {short(judge):<22} {ds:<10} kappa(L3) {k[3]:.4f}  " + "  ".join(f"L{l}: dk {k[l] - k[3]:+.4f} (call {b['call'][l]}: {r7.outcome(b['call'][l], k[l] - k[3])})" for l in sorted(k) if l != 3))
             units[judge, ds] = unit(d, judge, ds)
-    print("\n[A] the recipe on the larger judges, 200 labels, held-out queries, medians over 500 splits")
+    print("\n[A] the recipe on the larger judge, 200 labels, held-out queries, medians over 500 splits")
     for (judge, ds), u in units.items():
         s = res["main"][u["label"]] = r8.summarise(u)
         s["no_expected_grade"], s["dropped"] = u["no_expected_grade"], u["dropped"]
@@ -419,8 +442,22 @@ def analyse(data_dir: Path, boot: int, workers: int) -> dict:
             print(f"   left out: {rc.N_PAIRS[rc.pairs_name('p100', ds)] - f['pairs']} of the registered pairs; distinct values: 0-100 answer {f['knobs'][E1]['values']}, mean of the neutral grades {f['knobs'][M6]['values']}")
     for ds in rc.SUB:
         res["p100_intervals"][ds] = r8.intervals([pair[j, ds][0] for j in rc.FLAG], boot, workers)
-    for name, key in (("larger judges", "main_intervals"), ("0-100 answers", "p100_intervals")):
-        print(f"\n[Q] {name}: queries resampled ({boot} draws), mean of the two judges, recipe minus neutral or minus the best tone [95% interval]")
+    print("\n[G] a newer flagship, one neutral grade and one 0-100 answer per pair; then the earlier one on the same pairs, asked as often")
+    six = load(data_dir, "flag6")
+    os.environ["PYTHONWARNINGS"] = "ignore:Mean of empty slice:RuntimeWarning"          # no tone wrapper here, so that column is empty (the workers read the variable)
+    warnings.filterwarnings("ignore", "Mean of empty slice")
+    for ds in rc.SUB:
+        at = lambda x, judge: x[(x.model_id == judge) & (x.dataset == ds)]
+        d = at(six, rc.GPT6)
+        u = unit_once(d[d.prompt_id == rc.NEUTRAL], d[d.prompt_id == rc.P100], rc.GPT6, ds)
+        w = unit_once(at(st, rc.GPT), at(fine, rc.GPT), rc.GPT, ds, only=u["key"])
+        res["flag6"][u["label"]], res["flag6_earlier"][w["label"]] = r8.summarise(u), r8.summarise(w)
+        r8.print_summary(res["flag6"][u["label"]])
+        r8.print_summary(res["flag6_earlier"][w["label"]])
+        print(f"   left out: {rc.N_PAIRS[rc.pairs_name('flag6', ds)] - u['pairs']} of the registered pairs, {u['pairs'] - w['pairs']} more for the earlier judge; distinct 0-100 values {u['knobs'][E1]['values']} and {w['knobs'][E1]['values']}")
+        res["flag6_intervals"][ds] = {k: v for k, v in r8.intervals([u], boot, workers).items() if not k.endswith("tone only")}
+    for name, key in (("larger judge", "main_intervals"), ("0-100 answers, mean of the two judges", "p100_intervals"), ("0-100 answers of gpt-6-sol", "flag6_intervals")):
+        print(f"\n[Q] {name}: queries resampled ({boot} draws), recipe minus neutral or minus the best tone [95% interval]")
         for ds, iv in res[key].items():
             for k, v in iv.items():
                 if k.split(" | ")[1] in ("distance", "precision", "recall", "f1") and "0.8 " not in k:
@@ -428,7 +465,7 @@ def analyse(data_dir: Path, boot: int, workers: int) -> dict:
     print("\n[H] judge labels for the holes of the pool: 8 systems without a neural model made the pool, 7 with one are new")
     H = holes(data_dir, load(data_dir, "holes"), 2000)
     print("\n[P] registered predictions")
-    res["predictions"] = verdicts(res["main"], res["main_intervals"], res["p100"], res["p100_grades"], {k.split(" | ")[0]: v for k, v in H.items() if k.endswith("| primary")})
+    res["predictions"] = verdicts(res["main"], res["main_intervals"], res["p100"], res["p100_grades"], res["flag6"], {k.split(" | ")[0]: v for k, v in H.items() if k.endswith("| primary")})
     for k, (v, why) in res["predictions"].items():
         print(f"  {k}: {v}.  {why}")
     res["holes"] = {k: {a: b for a, b in v.items() if a != "_boot"} for k, v in H.items()}
@@ -507,7 +544,7 @@ def synthetic(data_dir: Path, seed: int = 0) -> None:
                         g, p, x = answers(rows[ds][1], -.6, pid)
                         for i, pr in enumerate(rows[ds][0]):
                             r = {"model_id": judge, "provider": rc.JUDGES[judge][1], "prompt_id": pid, "politeness_level": int(pid[1]), "dataset": ds, "qid": pr["qid"], "docid": pr["docid"], "run": 1, "finish_reason": "stop", "usage": {"cost": 1e-5}}
-                            if part == "p100":
+                            if pid == rc.P100:
                                 r.update(score=None, parse_ok=False, raw_output=json.dumps({"score": int(np.clip(50 + 25 * x[i], 0, 100))}))
                             else:
                                 r.update(score=int(g[i]), parse_ok=True, raw_output=str(g[i]), grade_logprobs=[{"token": str(g[i]), "logprob": float(np.log(p[i, g[i]])), "top": [[str(c), float(np.log(p[i, c]))] for c in range(4)]}])
@@ -584,14 +621,24 @@ def selftest(args) -> None:
         one.write_text(full)
         check(incomplete(d) == [] and {c[2] for c in cut} == {"antique", "treccovid"} and {c[3] for c in cut} == {"L4_a"}, "a cell that is not complete is named")
         V = {k: v[0] for k, v in res["predictions"].items()}
-        check(len(res["main"]) == 8 and len(res["p100"]) == 10 and len(res["holes"]) == 10 and set(V) == {"A1", "A2", "A3", "F1", "F2", "H1", "H2", "H3"}, "step C covers 8 + 10 + 10 cells and eight predictions")
-        check(all(V[k] == "holds" for k in ("A1", "A3", "F1", "H1", "H2", "H3")), f"strict synthetic judges are corrected ({V})")
+        check(len(res["main"]) == 4 and len(res["p100"]) == 10 and len(res["flag6"]) == len(res["flag6_earlier"]) == 5 and len(res["holes"]) == 8 and set(V) == {"A1", "A2", "A3", "F1", "F2", "G1", "G2", "G3", "H1", "H2", "H3"}, "step C covers 4 + 10 + 5 + 8 cells and eleven predictions")
+        check(all(V[k] == "holds" for k in ("A1", "A3", "F1", "G1", "G2", "H1", "H2", "H3")), f"strict synthetic judges are corrected ({V})")
         check(rc.GPT.split("/")[1] in " ".join(res["p100"]) and any("| dl21 |" in u and short(rc.GPT) in u for u in res["p100"]), "the dl21 unit of gpt-5.6-sol is named as the verdicts expect")
-        big = {k: dict(v, fills={f: dict(x, abs_gap_error=.1, gap_error=.1) for f, x in v["fills"].items()}, _boot={"recipe": np.ones(5), "neutral": np.ones(5)}) for k, v in list(res["holes"].items())[:5]}
+        check(all("recall 0.9 | tone only" not in s["rows"] for s in res["flag6"].values()) and not any("tone" in k or v[0] != v[0] for iv in res["flag6_intervals"].values() for k, v in iv.items()), "the newer flagship has no tone wrapper and nothing is compared with one")
+        st, six = stored_grades(d), load(d, "flag6")
+        six = six[six.dataset == "dl22"]
+        lost = six[(six.prompt_id == rc.P100)].index[:7]
+        g, x = six[six.prompt_id == rc.NEUTRAL], six[six.prompt_id == rc.P100].assign(fine=lambda t: t.fine.where(~t.index.isin(lost)))
+        u, at = unit_once(g, x, rc.GPT6, "dl22"), st[(st.model_id == rc.GPT) & (st.dataset == "dl22")]
+        w = unit_once(at, x.assign(fine=50.0), rc.GPT, "dl22", only=u["key"])
+        one = at[at.prompt_id == rc.NEUTRAL].assign(pair=lambda t: t.qid + "\t" + t.docid).set_index("pair").score
+        check(u["pairs"] == 393 and list(w["key"]) == list(u["key"]) and (w["knobs"]["none"]["R"][0] == (one.loc[w["key"]].to_numpy() >= 2)).all() and set(u["knobs"]["none"]["R"][0]) <= {0.0, 1.0}, "both flagships on the same pairs, one neutral grade each; a pair without a 0-100 answer is left out")
+        big = {k: dict(v, fills={f: dict(x, abs_gap_error=.1, gap_error=.1) for f, x in v["fills"].items()}, _boot={"recipe": np.ones(5), "neutral": np.ones(5)}) for k, v in list(res["holes"].items())[:4]}
         flat = {u: {"rows": {k: {**r, "distance": [.1] * 3, "met": 0.0} for k, r in s["rows"].items()}} for u, s in res["main"].items()}
         f1 = {u: {"rows": {k: {**r, "distance": [.1] * 3, "met": 0.0} for k, r in s["rows"].items()}} for u, s in res["p100"].items()}
-        v = {k: x[0] for k, x in verdicts(flat, res["main_intervals"], f1, f1, big).items()}
-        check(v == {"A1": "not tested", "A2": "does not hold", "A3": "not tested", "F1": "does not hold", "F2": "does not hold", "H1": "does not hold", "H2": "does not hold", "H3": "does not hold"}, "untested and failed predictions are told apart")
+        g1 = {u: {**s, "rows": {k: {**r, "distance": [.1] * 3, "met": 0.0} for k, r in s["rows"].items()}} for u, s in res["flag6"].items()}
+        v = {k: x[0] for k, x in verdicts(flat, res["main_intervals"], f1, f1, g1, big).items()}
+        check(v == {"A1": "not tested", "A2": "does not hold", "A3": "not tested", "F1": "does not hold", "F2": "does not hold", "G1": "does not hold", "G2": "does not hold", "G3": "does not hold", "H1": "does not hold", "H2": "does not hold", "H3": "does not hold"}, "untested and failed predictions are told apart")
         try:
             cmd_stepc(argparse.Namespace(data_dir=tmp, boot=2, workers=1, json=None))
             check(adj.registered(STEP_B_HEADING), "step C gate")
