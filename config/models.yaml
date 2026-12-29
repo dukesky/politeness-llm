@@ -183,9 +183,9 @@ models:
     tier: large
     family: glm
     round: 9
-    provider_order: ["streamlake/fp8"]     # the only StreamLake endpoint; records carry "StreamLake"
-    price_per_m_input: 0.613
-    price_per_m_output: 1.927
+    provider_order: ["alibaba/fp8"]        # Alibaba's fp8 endpoint; records carry "Alibaba"
+    price_per_m_input: 0.966
+    price_per_m_output: 3.036
     n_runs: 1
     reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
 

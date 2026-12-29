@@ -61,7 +61,7 @@ short = lambda j: r7.short(j)
 def load(data_dir: Path, part: str) -> pd.DataFrame:
     """Records of a part that belong to the plan, with the assessors' raw grade; `fine` is the 0-100 answer."""
     rows = []
-    for fp in sorted((data_dir / "round9" / part / "raw").glob("*/*__run*.jsonl")):
+    for fp in [fp for fp, used in rc.files(data_dir, part) if used]:
         with open(fp, encoding="utf-8") as f:
             for line in f:
                 try:
@@ -536,7 +536,7 @@ def synthetic(data_dir: Path, seed: int = 0) -> None:
     main_rows = []
     for part, plan in rc.PARTS.items():
         for judge, dss, wrappers, _, _ in plan:
-            d = data_dir / "round9" / part / "raw" / rc.rc5.slug(judge)
+            d = data_dir / rc.subtree(part, judge) / "raw" / rc.rc5.slug(judge)
             d.mkdir(parents=True, exist_ok=True)
             for pid in wrappers:
                 with open(d / f"{pid}__run1.jsonl", "w") as f:
@@ -614,7 +614,7 @@ def selftest(args) -> None:
         if args.show:
             print(buf.getvalue())
         json.dumps(res, default=float)
-        one = d / "round9" / "main" / "raw" / rc.rc5.slug(rc.GLM) / "L4_a__run1.jsonl"
+        one = d / rc.subtree("main", rc.GLM) / "raw" / rc.rc5.slug(rc.GLM) / "L4_a__run1.jsonl"
         full = one.read_text()
         one.write_text("".join(full.splitlines(True)[:900]))
         cut = incomplete(d)
