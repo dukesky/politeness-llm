@@ -294,12 +294,12 @@ def selftest(args) -> None:
             cmd_stepa(argparse.Namespace(data_dir=tmp))
         check(buf.getvalue().count("###") == 4 and "kappa" not in buf.getvalue(), "step A prints the four judges and no agreement")
         u = {j: unit(df[df.model_id == j], j, "primary") for j in LEFT}
-        check(all(x["pairs"] == 2000 and x["queries"] == 400 and rx.E1 in x["knobs"] for x in u.values()) and rx.E1 not in grades_only(u[rc.GLM])["knobs"] and {"instructions", "short", "tone"} <= set(u[rc.GLM]["knobs"]),
+        check(all(x["pairs"] == 2000 and x["queries"] == 400 and rx.E1 in x["knobs"] for x in u.values()) and rx.E1 not in grades_only(u[rc.HY4])["knobs"] and {"instructions", "short", "tone"} <= set(u[rc.HY4]["knobs"]),
               "units: all pairs, the levers of 33 wrappers, no expected grade in the grades-only copy")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             res = analyse(df, [{**u[j], "label": f"{r7.short(j)} | antique | x"} for j in OLD], 8, args.workers)
-        s = res["with_probabilities"][rc.GLM]
+        s = res["with_probabilities"][rc.HY4]
         check(s["neutral"]["ratio"] < .8 and s["rows"]["align | recipe"]["distance"][0] < .15 < s["rows"]["align | neutral"]["distance"][0], "the recipe corrects a strict synthetic judge")
         check(all(res["predictions"][p][0] == "holds" for p in ("P1", "P2", "P3")), f"P1-P3 hold on synthetic judges that satisfy them ({ {k: v[0] for k, v in res['predictions'].items()} })")
         try:

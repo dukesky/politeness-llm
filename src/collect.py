@@ -186,6 +186,8 @@ async def _call_one_inner(session, sem, task, cfg, out_files, code_version, limi
         if model.get("provider_order"):
             payload["provider"] = {"order": model["provider_order"],
                                    "allow_fallbacks": False}
+            if model.get("provider_ignore"):
+                payload["provider"]["ignore"] = model["provider_ignore"]
         if cfg.get("logprobs"):
             payload["logprobs"] = True
             payload["top_logprobs"] = int(cfg["logprobs"])

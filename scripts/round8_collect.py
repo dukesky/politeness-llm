@@ -3,7 +3,7 @@
 Four judges with the log-probabilities of the grade token:
 
     deepseek/deepseek-v4-flash, deepseek/deepseek-v4.1-flash   at Cohere (as in rounds 5 and 7)
-    z-ai/glm-5.3-flash                                        at Parasail (fp8); a judge family not used before
+    tencent/hy4-flash                                         at Fireworks (regular endpoint); a judge family not used before
     qwen/qwen3.7-plus                                         at Alibaba (as in rounds 5 and 7)
 
 The first three get 33 wrappers: the fifteen tone wrappers, the six instructions (SL, SH) and the
@@ -50,18 +50,18 @@ MIN_LOGPROB_SHARE = 0.99
 MAX_COMPLETION = 20         # mean completion tokens in the trial; more means the judge reasons before it answers
 DRY_WRAPPER = "L3_a"
 
-QWEN, V4, V41, GLM = rc5.QWEN, rc5.V4, rc5.V41, "z-ai/glm-5.3-flash"
+QWEN, V4, V41, HY4 = rc5.QWEN, rc5.V4, rc5.V41, "tencent/hy4-flash"
 # judge -> (provider passed to the collector or None for the one of config/models.yaml, provider expected in the records)
-JUDGES = {V4: ("Cohere", "Cohere"), V41: ("Cohere", "Cohere"), GLM: (None, "Parasail"), QWEN: (None, "Alibaba")}
+JUDGES = {V4: ("Cohere", "Cohere"), V41: ("Cohere", "Cohere"), HY4: (None, "Fireworks"), QWEN: (None, "Alibaba")}
 TONE = [(f"L{l}_{k}", MAIN) for l in (3, 1, 5, 2, 4) for k in "abc"]   # the neutral level first: a stop before the end leaves whole levels
 OTHER = [(f"{c}_{k}", CTRL) for c in ("SL", "SH", "TI") for k in "abc"] + [(f"{c}_{k}", R5) for c in ("NX", "SB", "SX") for k in "abc"]
 WRAPPERS = {j: TONE if j == QWEN else TONE + OTHER for j in JUDGES}
 
 # Estimate: 440 prompt tokens per call, the mean of the TREC-COVID records (its abstracts are longer
 # than those of DBpedia); USD per million tokens (input, output), completion tokens per call, and the
-# prompt tokens relative to the DeepSeek tokenizer (measured for qwen3.7-plus, assumed for GLM).
+# prompt tokens relative to the DeepSeek tokenizer (measured for qwen3.7-plus, assumed for hy4-flash).
 TOKENS = 440.0
-PRICE = {V4: (0.07, 0.14, 7, 1.0), V41: (0.195, 0.66, 7, 1.0), QWEN: (0.40, 1.60, 8, 1.086), GLM: (0.15, 0.50, 8, 1.0)}
+PRICE = {V4: (0.07, 0.14, 7, 1.0), V41: (0.195, 0.66, 7, 1.0), QWEN: (0.40, 1.60, 8, 1.086), HY4: (0.07, 0.281, 8, 1.0)}
 
 
 def unit_usd(judge: str) -> float:
@@ -289,8 +289,8 @@ def selftest() -> None:
         check(tot + RESERVE < CAP_MAX, f"the estimate at TREC-COVID's length ({tot:.2f} USD) and the reserve fit under {CAP_MAX:.0f} USD")
         cmds = {(c["judge"], c["prompt_id"]): rc5.collect_cmd(c, d, False) for c in ch}
         arg = lambda x, k: x[x.index(k) + 1] if k in x else None
-        check(arg(cmds[(V4, "SL_a")], "--prompts-file") == CTRL and arg(cmds[(GLM, "SX_c")], "--prompts-file") == R5 and "--prompts-file" not in cmds[(V41, "L1_a")]
-              and arg(cmds[(V4, "L1_a")], "--provider") == "Cohere" and "--provider" not in cmds[(GLM, "L1_a")] and arg(cmds[(QWEN, "L5_c")], "--data-dir") == str(d / SUBTREE)
+        check(arg(cmds[(V4, "SL_a")], "--prompts-file") == CTRL and arg(cmds[(HY4, "SX_c")], "--prompts-file") == R5 and "--prompts-file" not in cmds[(V41, "L1_a")]
+              and arg(cmds[(V4, "L1_a")], "--provider") == "Cohere" and "--provider" not in cmds[(HY4, "L1_a")] and arg(cmds[(QWEN, "L5_c")], "--data-dir") == str(d / SUBTREE)
               and all(arg(x, "--logprobs") == "5" for x in cmds.values()), "commands: wrapper files, providers, log-probabilities, the round8 subtree")
         lp = [{"token": "2", "logprob": -0.1, "top": [["2", -0.1], ["1", -2.4]]}]
         rec = lambda j, prov, glp=lp, ds=DATASET, cost=1e-4, ct=7: json.dumps({"model_id": j, "dataset": ds, "provider": prov, "parse_ok": True, "grade_logprobs": glp, "usage": {"cost": cost, "prompt_tokens": 300, "completion_tokens": ct}})
@@ -306,7 +306,7 @@ def selftest() -> None:
         check(not faults(recs, need_records=True) and abs(spent(recs) - 0.002) < 1e-12, "trial records pass; the cost is that of the records; a torn last line is skipped")
         check(per_call(V4, recs[V4]) == max(1e-4, unit_usd(V4)) and abs(estimate_left(d, recs) - sum(max(1e-4, unit_usd(c["judge"])) * (c["calls"] - 5 * (c["prompt_id"] == "L3_a")) for c in ch)) < 1e-6,
               "what is left is priced at the higher of record and estimate while the records are few")
-        put(GLM, "\n".join([rec(GLM, "Parasail", ct=400)] * 5))
+        put(HY4, "\n".join([rec(HY4, "Fireworks", ct=400)] * 5))
         put(QWEN, "\n".join([rec(QWEN, "Alibaba", None)] * 5))
         put(V4, "\n".join([rec(V4, "Baidu", cost=0)] * 5))
         bad = " ".join(faults(scan(d)))
