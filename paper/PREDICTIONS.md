@@ -4452,3 +4452,52 @@ Step A（scripts/round8_analysis.py stepa，不对照标签）→ Step B 登记�
 - 其他三个 judge 的试采（各 5 条，L3_a）已完成，都符合：服务商一致，token 概率和 parse_ok 100%。这些记录没有对照过标签。
 - 上文凡是写 z-ai/glm-5.3-flash 的地方，都改读 tencent/hy4-flash。数据、文件的 sha256、定义、五条预测和它们的判定标准、40 美元上限都不变。
 - 新 judge 同样先试采 5 条，不符合就停下报告。
+
+# Round 8 Step B 登记 — Step A 读数、一个改写里没有等级的回答怎么处理、开箱前的 κ 出手
+
+登记时间：以本段的 commit 时间为准。盲态：blind。写本段时，Round 8 的记录没有与任何 pair 的人工等级比较过；`scripts/round8_analysis.py stepc` 没有跑过。人工等级只以总体均分（0.3640）和相关比例（0.2750）进入下面的数字。
+Step A：`python scripts/round8_analysis.py stepa`，跑两次输出相同，42 行，sha256 f2bb53cf554f6d59f1021b784d86e9172a39d3bef4815befae5ab3a90d2d9a44。采集代码 git f4d4fad（三个老 judge 的各 5 条试采是 d54a7a2），脚本与配置此后没有改动。
+
+## 采集
+
+- 456,000 条，键全部唯一，无坏行，pair 都在登记的文件里。服务商都与登记相同，没有推理 token。花费 15.78 美元（deepseek-v4-flash 2.02、deepseek-v4.1-flash 5.84、hy4-flash 2.28、qwen3.7-plus 5.63），上限 40 美元。
+- hy4-flash 走的是 Fireworks 的普通入口：逐条单价都是普通入口的价格，其中 6,530 条有缓存折扣。
+- 没有等级的回答 121 条：qwen3.7-plus 在 L4_a 下 120 条（见下），deepseek-v4.1-flash 在 TI_c 下 1 条（服务商返回错误；同一 pair 的另一次回答正常）。
+
+## Step A 读数
+
+| judge | 中性档原始四级分布 0/1/2/3 | 最大概率的均值 | 主读法：Δ | 判为相关 / 人工相关 | 并列读法：Δ | 判为相关 / 人工相关 |
+|---|---|---|---|---|---|---|
+| deepseek-v4-flash | 0.402/0.352/0.150/0.096 | 0.784 | −0.0223 | 0.895（偏严） | +0.3299 | 2.175（偏宽） |
+| deepseek-v4.1-flash | 0.388/0.407/0.155/0.050 | 0.821 | −0.1097 | 0.745（偏严） | +0.2976 | 2.225（偏宽） |
+| hy4-flash | 0.321/0.491/0.133/0.056 | 0.882 | −0.1191 | 0.687（偏严） | +0.3715 | 2.471（偏宽） |
+| qwen3.7-plus | 0.572/0.311/0.062/0.054 | 0.835 | −0.1928 | 0.425（偏严） | +0.1186 | 1.557（偏宽） |
+
+主读法下四个 judge 都偏严，所以 P3 有四个 judge 可判。deepseek-v4-flash 的 0.895 刚过 0.90 的线，它的中性误差大约是 0.11，预计不进入 P1 的单元（中性误差 > 0.15）；它在 P3 里的结果单独标出。
+
+## qwen3.7-plus 的 L4_a
+
+120 条回答先写解释，到 200 个 token 的上限停下，没有写到等级。与 Round 7 是同一个 judge、同一个包装、同一种情形。涉及 89 个 pair，其中 31 个两次都没有等级。
+处理同 Round 7：主表按登记的脚本原样计算，两次都没有等级的 pair 不进入这个 judge 的单元（1,969 对，其他三个 judge 各 2,000 对）；并列给出去掉 L4_a 的读数（同一个脚本，读不含这两个文件的目录；它的 Step A 输出 sha256 9ed8ab34d04dea8392ab0ba1de7d70757e4d40e89d9aa385097b6f8460b42731）。
+两种读数下偏严与偏宽、符号规则的出手都相同。判定按主表计；两种读数判定不同的，两个都报告并标明。
+
+## 开箱前的 κ 出手
+
+标准同 Round 7：折叠后的三级线性加权 κ，Δκ = κ(档位) − κ(L3)；|D| < 0.02 或 |Δ| < 0.01 不出手，|Δκ| < 0.005 记 tie。primary 是主读数，robust 并列。出手是 Step A 输出的原样；* 表示漂移超过措辞噪声的两倍标准误（只报告）。
+
+| judge | 折叠 | L1 | L2 | L4 | L5 |
+|---|---|---|---|---|---|
+| deepseek-v4-flash | primary | −0.0509 down* | −0.0038 no call | −0.0273 down | −0.0371 down |
+| deepseek-v4.1-flash | primary | −0.0160 no call | +0.0029 no call | −0.0012 no call | +0.0012 no call |
+| hy4-flash | primary | +0.0026 no call | +0.0304 up* | +0.0204 up | +0.0353 up* |
+| qwen3.7-plus | primary | −0.0127 no call | +0.0117 no call | +0.0042 no call | +0.0082 no call |
+| deepseek-v4-flash | robust | −0.1000 up* | −0.0496 up* | −0.0599 up* | −0.1017 up* |
+| deepseek-v4.1-flash | robust | −0.0419 up* | +0.0169 no call | +0.0002 no call | −0.0146 no call |
+| hy4-flash | robust | −0.0676 up* | +0.0317 down | +0.0276 down | +0.0325 down |
+| qwen3.7-plus | robust | −0.0257 up | +0.0274 down | +0.0625 down* | +0.0166 no call |
+
+primary：6 次出手（3 次 up，3 次 down）。robust：12 次出手（7 次 up，5 次 down）。
+
+## 开箱（Step C）
+
+本登记公开之后运行 `python scripts/round8_analysis.py stepc`（主表）和去掉 L4_a 的并列读数。P1–P5 按预登记的文字和脚本打印的判定行报告，κ 逐次报告中、未中与 tie。中与不中都写。
