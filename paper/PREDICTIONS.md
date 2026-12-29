@@ -4639,3 +4639,15 @@ A1、A3 没有中性误差 > 0.15 的单元时记"没有检验到"。
 ## 之后的流程
 
 Step A（scripts/round9_analysis.py stepa，不对照标签）→ Step B 登记符号规则的出手并提交 → Step C（stepc）。结果不论成立与否都写进论文；不根据这一轮回头改操作步骤；不为了结果追加采集。
+
+## 补充说明：换两个大 judge（2026-12-29，在新 judge 的正式采集之前提交）
+
+- 试采时原定的两个大 judge 都不符合：mistralai/mistral-large-4-0 拒绝了请求（HTTP 400：不能关闭推理），没有留下记录；x-ai/grok-4.3 的 10 条回答都没有 token 概率。Grok 的这 10 条留在磁盘上，计入花费，不进入分析。
+- 另外试采了三个候选，DL21、L3_a 各 5 条，只看服务商、概率、回答长度和价格，记录单独存放在 round9_trial，不进入分析：
+  - z-ai/glm-5.2（StreamLake）和 nvidia/nemotron-3-ultra-550b-a55b（Fireworks）：都有等级和概率，没有推理 token，收费不高于公开价格。
+  - moonshotai/kimi-k2.6（Moonshot AI）：每条都报告 1 个推理 token，不符合，不用。
+- 上文凡是写 mistralai/mistral-large-4-0 的地方，都改读 z-ai/glm-5.2；写 x-ai/grok-4.3 的地方，都改读 nvidia/nemotron-3-ultra-550b-a55b。两个家族都没有用过。入口：streamlake/fp8；fireworks，排除 fireworks/spot。登记价格（每百万 token，输入/输出）：0.613/1.927 和 0.60/2.40 美元。
+- 包装、数据、调用次数、定义、八条预测和它们的判定标准、80 美元上限、停止日期都不变。整轮估计 48.3 美元。
+- 代码：git a9beb5f。config/models.yaml 换了这两个条目，其余条目没有动，新的 sha256：9effbbf5512f2f3ecf8d34362d47ba9cc04fb3eb7aea0a15e10ca7b625c94fd6。其他文件的 sha256 不变。
+- 其余五个 judge 的试采符合登记，已按原登记开始采集。写本段时没有任何等级与人工标签比较过。
+- 新的两个 judge 在 main 和 holes 里同样各先试采 5 条，不符合就停下报告。
