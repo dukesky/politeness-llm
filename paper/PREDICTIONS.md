@@ -4444,3 +4444,11 @@ DBpedia-Entity v2（BEIR 副本，官方 test 部分 400 个 query），实体�
 ## 之后的流程
 
 Step A（scripts/round8_analysis.py stepa，不对照标签）→ Step B 登记符号规则的出手并提交 → Step C（stepc）。结果不论成立与否都写进论文；不根据这一轮回头改操作步骤。
+
+## 补充说明：换一个 judge（2026-12-28，在新 judge 的任何调用之前提交）
+
+- 试采时 z-ai/glm-5.3-flash 拒绝了请求（HTTP 400：这个模型必须先推理，不能关闭）。我们的设置要求关闭推理，所以它不符合，没有留下任何记录。
+- 换成 tencent/hy4-flash（没用过的家族），服务商 Fireworks 的普通入口，请求里排除 fireworks/spot；33 个包装，2 次，token 概率 top 5，与原定的那个 judge 相同。代码：git b3271d8。
+- 其他三个 judge 的试采（各 5 条，L3_a）已完成，都符合：服务商一致，token 概率和 parse_ok 100%。这些记录没有对照过标签。
+- 上文凡是写 z-ai/glm-5.3-flash 的地方，都改读 tencent/hy4-flash。数据、文件的 sha256、定义、五条预测和它们的判定标准、40 美元上限都不变。
+- 新 judge 同样先试采 5 条，不符合就停下报告。
