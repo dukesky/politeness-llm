@@ -177,7 +177,7 @@ models:
     price_per_m_output: 0.281
     reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
 
-  # ── round 9: two larger judges with token probabilities ──────────────────
+  # ── round 9: a larger judge with token probabilities, and a newer flagship ─
 
   - model_id: z-ai/glm-5.2
     tier: large
@@ -189,13 +189,13 @@ models:
     n_runs: 1
     reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
 
-  - model_id: nvidia/nemotron-3-ultra-550b-a55b
-    tier: large
-    family: nemotron
+  - model_id: openai/gpt-6-sol
+    tier: flagship
+    family: openai
     round: 9
-    provider_order: ["fireworks"]          # the regular endpoint; records carry "Fireworks"
-    provider_ignore: ["fireworks/spot"]    # "fireworks" alone would also match the spot endpoint
-    price_per_m_input: 0.60
-    price_per_m_output: 2.40
+    provider_order: ["OpenAI"]             # OpenAI official; no token probabilities, no temperature
+    provider_ignore: ["openai/flex", "openai/fast"]   # the regular endpoint only
+    price_per_m_input: 2.00
+    price_per_m_output: 10.00
     n_runs: 1
-    reasoning_mode: "disabled"             # sends reasoning.enabled=false to suppress native CoT
+    reasoning_effort: "none"              # as for gpt-5.6-sol

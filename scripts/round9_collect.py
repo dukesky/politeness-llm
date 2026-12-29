@@ -1,16 +1,18 @@
-"""Round 9: plan and drive the collection.  Three parts, each in its own subtree of $DATA_DIR/round9.
+"""Round 9: plan and drive the collection.  Four parts, each in its own subtree of $DATA_DIR/round9.
 
-    main   two larger judges with token probabilities, of families not used before
-           (z-ai/glm-5.2, nvidia/nemotron-3-ultra-550b-a55b); all pairs of dl21, dl22, antique, treccovid;
+    main   a larger judge with token probabilities, of a family not used before
+           (z-ai/glm-5.2); all pairs of dl21, dl22, antique, treccovid;
            seven tone wrappers (L1_a L2_a L3_a L3_b L3_c L4_a L5_a)
     holes  the pairs of scripts/round9_pairs.py (TREC-COVID round 5): the three low-cost judges with
-           token probabilities, the same seven wrappers; the two larger judges, L3_a only
+           token probabilities, the same seven wrappers; the larger judge, L3_a only
     p100   gpt-5.6-sol and claude-opus-5 answer on 0-100 (L3_a_p100, a wrapper of round 5), on the
            frozen 40% pairs of dl22, antique, treccovid, product23, and claude-opus-5 also on dl21
+    flag6  gpt-6-sol, once with L3_a (grades 0-3) and once with L3_a_p100, on the frozen 40% pairs
+           of the five collections
 
 The two larger judges first registered (mistralai/mistral-large-4-0, x-ai/grok-4.3) failed the trial:
 one cannot run without reasoning, the other returns no token probabilities.  The ten trial records of
-the second stay on disk, count toward the cap and are not used.
+the second stay on disk, count toward the cap and are not used.  z-ai/glm-5.2 takes the place of both.
 
 One run of each.  No wrapper is new; the rubric and the experiment key are unchanged.  The parts are
 kept apart on disk because 115 pairs of `holes` are also pairs of treccovid and the key has no field
@@ -55,27 +57,30 @@ MAX_COMPLETION = 20         # mean completion tokens; more means the judge reaso
 MAX_PRICE = 1.15            # recorded cost over the cost of the same tokens at the registered prices; more means another endpoint
 
 QWEN, V4, V41, GPT, OPUS = rc5.QWEN, rc5.V4, rc5.V41, rc5.GPT, rc5.OPUS
-GLM, NEMO = "z-ai/glm-5.2", "nvidia/nemotron-3-ultra-550b-a55b"
+GLM, GPT6 = "z-ai/glm-5.2", "openai/gpt-6-sol"
 DROPPED = ("mistralai/mistral-large-4-0", "x-ai/grok-4.3")     # failed the trial
-LARGE, CHEAP, FLAG = (GLM, NEMO), (QWEN, V4, V41), (GPT, OPUS)
+LARGE, CHEAP, FLAG = (GLM,), (QWEN, V4, V41), (GPT, OPUS)
 # judge -> (provider passed to the collector or None for the one of config/models.yaml, provider expected in the records)
-JUDGES = {GLM: (None, "StreamLake"), NEMO: (None, "Fireworks"), QWEN: (None, "Alibaba"), V4: ("Cohere", "Cohere"), V41: ("Cohere", "Cohere"), GPT: (None, "OpenAI"), OPUS: (None, "Anthropic")}
+JUDGES = {GLM: (None, "StreamLake"), GPT6: (None, "OpenAI"), QWEN: (None, "Alibaba"), V4: ("Cohere", "Cohere"), V41: ("Cohere", "Cohere"), GPT: (None, "OpenAI"), OPUS: (None, "Anthropic")}
 WRAPPERS = ("L3_a", "L1_a", "L5_a", "L3_b", "L3_c", "L2_a", "L4_a")
 NEUTRAL, P100 = "L3_a", "L3_a_p100"
 FULL, SUB = ("dl21", "dl22", "antique", "treccovid"), ("dl21", "dl22", "antique", "treccovid", "product23")
-# part -> [(judge, collections, wrappers, wrapper file, log-probabilities)]
+SUBSAMPLED = ("p100", "flag6")      # parts on the frozen 40% pairs
+file_of = lambda pid: R5B if pid == P100 else MAIN
+# part -> [(judge, collections, wrappers, wrapper file or None for the file of each wrapper, log-probabilities)]
 PARTS = {
     "holes": [(j, (rp.DATASET,), WRAPPERS, MAIN, LOGPROBS) for j in CHEAP] + [(j, (rp.DATASET,), (NEUTRAL,), MAIN, LOGPROBS) for j in LARGE],
     "main": [(j, FULL, WRAPPERS, MAIN, LOGPROBS) for j in LARGE],
     "p100": [(GPT, SUB[1:], (P100,), R5B, 0), (OPUS, SUB, (P100,), R5B, 0)],
+    "flag6": [(GPT6, SUB, (NEUTRAL, P100), None, 0)],
 }
 N_PAIRS = {"pairs_dl21.jsonl": 1551, "pairs_dl22.jsonl": 2146, "pairs_antique.jsonl": 1985, "pairs_treccovid.jsonl": 2000, rp.PAIRS_NAME: 3461,
            "pairs_dl21_flagship40.jsonl": 622, "pairs_dl22_flagship40.jsonl": 859, "pairs_antique_flagship40.jsonl": 795, "pairs_treccovid_flagship40.jsonl": 800, "pairs_product23_flagship40.jsonl": 886}
 
 # USD per million tokens (input, output), completion tokens per call, prompt tokens relative to the
 # DeepSeek tokenizer (measured for qwen3.7-plus, assumed for the others); prompt tokens by collection.
-# Prices: public list, 2026-12-28, the two larger judges 2026-12-29 (the entry of gpt-5.6-sol in config/models.yaml holds an older, lower one).
-PRICE = {V4: (0.07, 0.14, 7, 1.0), V41: (0.195, 0.66, 7, 1.0), QWEN: (0.40, 1.60, 6, 1.09), GLM: (0.613, 1.927, 8, 1.1), NEMO: (0.60, 2.40, 8, 1.1), GPT: (5.0, 30.0, 10, 1.1), OPUS: (5.0, 25.0, 12, 1.45)}
+# Prices: public list, 2026-12-28, glm-5.2 and gpt-6-sol 2026-12-29 (the entry of gpt-5.6-sol in config/models.yaml holds an older, lower one).
+PRICE = {V4: (0.07, 0.14, 7, 1.0), V41: (0.195, 0.66, 7, 1.0), QWEN: (0.40, 1.60, 6, 1.09), GLM: (0.613, 1.927, 8, 1.1), GPT6: (2.0, 10.0, 10, 1.1), GPT: (5.0, 30.0, 10, 1.1), OPUS: (5.0, 25.0, 12, 1.45)}
 TOKENS = {"dl21": 215, "dl22": 215, "antique": 205, "treccovid": 437, "product23": 440, rp.DATASET: 440}
 
 
@@ -88,7 +93,7 @@ def unit_usd(judge: str, ds: str) -> float:
 
 
 def pairs_name(part: str, ds: str) -> str:
-    return f"pairs_{ds}_flagship40.jsonl" if part == "p100" else f"pairs_{ds}.jsonl"
+    return f"pairs_{ds}_flagship40.jsonl" if part in SUBSAMPLED else f"pairs_{ds}.jsonl"
 
 
 def chunks(data_dir: Path, parts=None, judges=None) -> list:
@@ -104,7 +109,7 @@ def chunks(data_dir: Path, parts=None, judges=None) -> list:
                 for ds in dss:
                     pf = data_dir / "inputs" / pairs_name(part, ds)
                     calls = rc5.n_lines(pf)
-                    out.append({"part": part, "judge": judge, "dataset": ds, "prompt_id": wrappers[i], "file": file, "provider": JUDGES[judge][0], "logprobs": logprobs,
+                    out.append({"part": part, "judge": judge, "dataset": ds, "prompt_id": wrappers[i], "file": file or file_of(wrappers[i]), "provider": JUDGES[judge][0], "logprobs": logprobs,
                                 "subtree": f"round9/{part}", "pairs": str(pf), "calls": calls, "usd": calls * unit_usd(judge, ds)})
     return out
 
@@ -128,7 +133,7 @@ def scan(data_dir: Path) -> dict:
                     a["cost"] += float(u.get("cost") or 0.0)
                     a["listed"] += usd(r["model_id"], pt, ct) if r.get("model_id") in PRICE else 0.0
                     a["providers"].add(str(r.get("provider")))
-                    a["answered"] += fine_value(r.get("raw_output"), "p100") is not None if part == "p100" else bool(r.get("parse_ok"))
+                    a["answered"] += fine_value(r.get("raw_output"), "p100") is not None if pid == P100 else bool(r.get("parse_ok"))
                     a["with_probs"] += has_probs(r)
                     a["prompt"] += pt
                     a["completion"] += ct
@@ -157,6 +162,9 @@ def faults(recs: dict, parts=None, judges=None, need_records: bool = False) -> l
                 out.append(f"{name}: no records on disk (run `dry` first)")
             continue
         n = a["records"]
+        idle = [f for f in {file_of(w) for w in wrappers} if not any(file_of(k[1]) == f for k in a["by"])]
+        if need_records and idle:
+            out.append(f"{name}: no records with the wrappers of {idle} (run `dry` first)")
         if a["providers"] != {want}:
             out.append(f"{name}: providers on disk {sorted(a['providers'])}, registered {want}")
         if logprobs and a["with_probs"] < MIN_SHARE * a["answered"]:
@@ -262,8 +270,8 @@ def cmd_dry(args) -> None:
         sys.exit("STOP before the cap.")
     seen = set()
     for c in chunks(data_dir):
-        if (c["part"], c["judge"]) not in seen:
-            seen.add((c["part"], c["judge"]))
+        if (c["part"], c["judge"], c["file"]) not in seen:
+            seen.add((c["part"], c["judge"], c["file"]))
             print(f"dry-run: {c['part']} {c['judge']} {c['dataset']} {c['prompt_id']}, 5 pairs", flush=True)
             run_chunk(c, data_dir, True)
     cmd_check(args)
@@ -327,8 +335,8 @@ def selftest() -> None:
     ids = {f: [v["prompt_id"] for v in yaml.safe_load(open(REPO / f, encoding="utf-8"))["variants"]] for f in (MAIN, R5B)}
     check(all([q for q in ids[f] if p in q] == [p] for p, f in [(w, MAIN) for w in WRAPPERS] + [(P100, R5B)]), "each wrapper id selects exactly one wrapper of its file")
     models = {m["model_id"]: m for m in yaml.safe_load(open(REPO / "config" / "models.yaml", encoding="utf-8"))["models"]}
-    check(all([k for k in models if j in k] == [j] for j in JUDGES) and all(models[j]["reasoning_mode"] == "disabled" for j in LARGE)
-          and models[NEMO]["provider_ignore"] == ["fireworks/spot"] and models[GLM]["provider_order"] == ["streamlake/fp8"] and not set(DROPPED) & set(models) and "openai/fast" in models[GPT]["provider_ignore"] and all((models[j]["price_per_m_input"], models[j]["price_per_m_output"]) == PRICE[j][:2] for j in LARGE),
+    check(all([k for k in models if j in k] == [j] for j in JUDGES) and all(models[j]["reasoning_mode"] == "disabled" for j in LARGE) and models[GPT6]["reasoning_effort"] == "none"
+          and models[GPT6]["provider_ignore"] == ["openai/flex", "openai/fast"] and models[GLM]["provider_order"] == ["streamlake/fp8"] and not set(DROPPED) & set(models) and "openai/fast" in models[GPT]["provider_ignore"] and all((models[j]["price_per_m_input"], models[j]["price_per_m_output"]) == PRICE[j][:2] for j in (*LARGE, GPT6)),
           "the seven judges are in config/models.yaml, each id selects one model, the other endpoints are excluded")
     src = (REPO / "src" / "collect.py").read_text(encoding="utf-8")
     check('"--runs"' in src and "args.runs or model.get" in src, "the collector takes the number of runs")
@@ -340,38 +348,48 @@ def selftest() -> None:
         (d / "inputs" / rp.RUNS_NAME).write_text("{}")
         ch = chunks(d)
         by = lambda p: sum(c["calls"] for c in ch if c["part"] == p)
-        check((by("main"), by("holes"), by("p100")) == (2 * 7 * 7682, 3461 * 23, 3340 + 3962), f"calls: main {by('main')}, holes {by('holes')}, p100 {by('p100')}")
+        check((by("main"), by("holes"), by("p100"), by("flag6")) == (7 * 7682, 3461 * 22, 3340 + 3962, 2 * 3962), f"calls: main {by('main')}, holes {by('holes')}, p100 {by('p100')}, flag6 {by('flag6')}")
         tot = sum(c["usd"] for c in ch)
         check(tot + RESERVE < CAP_MAX, f"the estimate ({tot:.2f} USD) and the reserve fit under {CAP_MAX:.0f} USD")
         arg = lambda x, k: x[x.index(k) + 1] if k in x else None
         cmd = {(c["part"], c["judge"], c["dataset"], c["prompt_id"]): rc5.collect_cmd(c, d, False) for c in ch}
-        a, b, e = cmd["p100", OPUS, "dl21", P100], cmd["holes", V4, rp.DATASET, "L1_a"], cmd["main", NEMO, "antique", "L5_a"]
+        a, b, e = cmd["p100", OPUS, "dl21", P100], cmd["holes", V4, rp.DATASET, "L1_a"], cmd["main", GLM, "antique", "L5_a"]
         check(arg(a, "--prompts-file") == R5B and "--logprobs" not in a and arg(a, "--pairs").endswith("pairs_dl21_flagship40.jsonl") and arg(a, "--data-dir") == str(d / "round9" / "p100")
               and arg(b, "--provider") == "Cohere" and arg(b, "--logprobs") == "5" and arg(e, "--pairs").endswith("pairs_antique.jsonl") and "--provider" not in e, "commands: wrapper files, pair files, providers, subtrees")
+        a, b = cmd["flag6", GPT6, "dl22", NEUTRAL], cmd["flag6", GPT6, "dl22", P100]
+        check("--prompts-file" not in a and arg(b, "--prompts-file") == R5B and "--logprobs" not in a + b and all(arg(x, "--pairs").endswith("pairs_dl22_flagship40.jsonl") and arg(x, "--data-dir") == str(d / "round9" / "flag6") for x in (a, b)), "flag6: each wrapper from its own file, on the 40% pairs, in its own subtree")
         check(("p100", GPT, "dl21", P100) not in cmd, "gpt-5.6-sol is not asked again on dl21")
         lp = [{"token": "2", "logprob": -0.1, "top": [["2", -0.1], ["1", -2.4]]}]
 
         def put(part, j, n=5, prov=None, ds=None, pid=None, glp=lp, price=1.0, ct=8, reason=0):
             row = planned()[part, j]
             pid, ds = pid or row[2][0], ds or row[1][0]
-            r = {"model_id": j, "dataset": ds, "provider": prov or JUDGES[j][1], "parse_ok": part != "p100", "raw_output": '{"score": 72}', "grade_logprobs": glp if row[4] else None,
+            r = {"model_id": j, "dataset": ds, "provider": prov or JUDGES[j][1], "parse_ok": pid != P100, "raw_output": '{"score": 72}', "grade_logprobs": glp if row[4] else None,
                  "usage": {"cost": price * usd(j, 300, ct), "prompt_tokens": 300, "completion_tokens": ct, "completion_tokens_details": {"reasoning_tokens": reason}}}
             p = d / "round9" / part / "raw" / rc5.slug(j) / f"{pid}__run1.jsonl"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text((json.dumps(r) + "\n") * n + "{torn")
 
+        def trial():
+            for k in planned():
+                put(*k)
+            put("flag6", GPT6, pid=P100)
+
         for k in planned():
             put(*k)
+        check(f"flag6 {GPT6}: no records with the wrappers of ['{R5B}']" in " ".join(faults(scan(d), need_records=True)), "a judge with two wrapper files needs a trial of each")
+        trial()
         recs = scan(d)
-        check(len(recs) == 9 and not faults(recs, need_records=True) and recs["p100", GPT]["answered"] == 5, "trial records of the nine judge-part pairs pass; a 0-100 answer counts as answered; a torn last line is skipped")
+        check(len(recs) == 8 and recs["flag6", GPT6]["answered"] == 10 and not faults(recs, need_records=True) and recs["p100", GPT]["answered"] == 5, "trial records of the eight judge-part pairs pass; a 0-100 answer counts as answered; a torn last line is skipped")
         old = d / "round9" / "main" / "raw" / rc5.slug(DROPPED[1]) / "L3_a__run1.jsonl"
         old.parent.mkdir(parents=True)
         old.write_text(json.dumps({"model_id": DROPPED[1], "dataset": "dl21", "provider": "xAI", "parse_ok": True, "usage": {"cost": 0.5}}) + "\n")
         more = scan(d)
         check(not faults(more, need_records=True) and abs(spent(more) - spent(recs) - 0.5) < 1e-9, "trial records of a dropped judge count toward the cap and are no fault")
         check(tot * .97 < estimate_left(d, recs) < tot * 1.6, "what is left is never priced below the estimate while the records are few")
-        put("main", NEMO, price=2.0)
-        put("holes", NEMO, reason=40)
+        put("flag6", GPT6, price=2.0)
+        put("flag6", GPT6, price=2.0, pid=P100)
+        put("holes", GLM, reason=40)
         put("main", GLM, glp=None)
         put("holes", V4, prov="Baidu")
         put("p100", OPUS, ds="dbpedia")
@@ -393,11 +411,10 @@ def selftest() -> None:
         keep = registered
         globals()["registered"] = lambda *_: ""
         try:
-            for k in planned():
-                put(*k)
+            trial()
             check("STOP before the cap" in refuses(cap=3.05, parts="holes"), "drive stops before the cap is crossed and sends nothing for that chunk")
             check("unknown part" in refuses(parts="hole"), "an unknown part is refused")
-            put("main", NEMO, price=1.1, ct=20)
+            put("main", GLM, price=1.1, ct=20)
             put("p100", OPUS, n=2000, price=20.0)
             check("whole round does not fit" in refuses(), "drive refuses the round when the recorded cost would break the ceiling")
         finally:
@@ -413,7 +430,7 @@ def main():
         sp.add_argument("--data-dir", default=os.environ.get("DATA_DIR"), required=os.environ.get("DATA_DIR") is None)
         if name == "drive":
             sp.add_argument("--cap", type=float, default=CAP_MAX, help="USD; the run stops before it is crossed (default and ceiling: the approved 80)")
-            sp.add_argument("--parts", default=None, help="comma-separated: holes, main, p100")
+            sp.add_argument("--parts", default=None, help="comma-separated: holes, main, p100, flag6")
             sp.add_argument("--judges", default=None, help="comma-separated substrings of model ids (one process per judge may run side by side)")
     sub.add_parser("selftest")
     args = ap.parse_args()
