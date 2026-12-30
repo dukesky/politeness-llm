@@ -4724,3 +4724,49 @@ A1、A3、F1、F2 不变；A1、A3 现在最多只有 4 个单元。下面几条
 - 正式采集之前，main 和 holes 同样各先试采 5 条，不符合就停下报告。
 - flag6（GPT-6 Sol）的试采符合登记，已经按补充说明二开始采集，不受影响。
 - 代码：git 4ac2420。config/models.yaml 只改了 GLM-5.2 的入口和价格，新的 sha256：dece2602f88eca25ee3c54ef633b461292b2266dee7b6c198a265a5971c06ead。其他登记过的文件不变。
+
+# Round 9 Step B 登记 — Step A 读数、开箱前的 κ 出手
+
+登记时间：以本段的 commit 时间为准。盲态：blind。写本段时，Round 9 的记录没有与任何 pair 的人工等级比较过；`scripts/round9_analysis.py stepc` 没有在这些记录上跑过。人工等级只以总体均分和相关比例进入下面的数字。
+Step A：`python scripts/round9_analysis.py stepa`，跑两次输出相同，125 行，sha256 e9e56808143ca38e257d3df96fa67f32c8d969673a714bfe16bf305f2c904b19。代码与配置：git 4ac2420，此后没有改动。
+
+## 采集
+
+- 145,142 条，全部采完：键唯一，没有坏行，pair 都在登记的文件里，服务商与登记相同，没有推理 token。花费 47.43 美元（含 Grok-4.3 和 StreamLake 的试采），上限 80 美元。
+- GLM-5.2 在 Alibaba 的 57,235 条都有等级，等级都在自己的候选概率里。
+- 没有等级或分数的回答，按原登记处理：qwen3.7-plus 在 holes 的 L4_a 下 188 条（5.4%，先写解释，到 200 个 token 的上限停下；原登记已预计）；claude-opus-5 的 0–100 分 3 条；gpt-6-sol 的 0–100 分 1 条；holes 里 deepseek-v4-flash 有约 0.02% 的回答没有可用的概率。
+
+## Step A 读数
+
+相关比例之比 = 判为相关的比例 / 人工相关的比例；大于 1 偏宽，小于 1 偏严。TREC-COVID 按主读法折叠。
+
+| 部分 | judge | 数据 | 中性均分 − 人工均分 | 相关比例之比 |
+|---|---|---|---|---|
+| main | glm-5.2 | DL21 | +0.4113 | 1.324 |
+| main | glm-5.2 | DL22 | +0.2802 | 1.271 |
+| main | glm-5.2 | ANTIQUE | −0.3584 | 0.749 |
+| main | glm-5.2 | TREC-COVID | −0.3687 | 0.513 |
+| holes | qwen3.7-plus | TREC-COVID 第 5 轮 | −0.5266 | 0.630 |
+| holes | deepseek-v4-flash | TREC-COVID 第 5 轮 | −0.3671 | 0.867 |
+| holes | deepseek-v4.1-flash | TREC-COVID 第 5 轮 | −0.4937 | 0.791 |
+| holes | glm-5.2 | TREC-COVID 第 5 轮 | −0.4184 | 0.714 |
+| flag6 | gpt-6-sol | DL21 | +0.5965 | 1.533 |
+| flag6 | gpt-6-sol | DL22 | +0.4924 | 1.467 |
+| flag6 | gpt-6-sol | ANTIQUE | +0.0101 | 1.020 |
+| flag6 | gpt-6-sol | TREC-COVID | −0.3500 | 0.588 |
+| flag6 | gpt-6-sol | Product Search 2023 | −0.0508 | 0.681 |
+
+相关比例之比与集合大小误差直接相关，所以 G1 和 A1 有几个单元可判，在这里已经大致看得出来。预测写在 Step A 之前，没有改动。
+
+## 开箱前的 κ 出手
+
+标准同原登记。只有 main 有语气包装。格内是档位均分减中性均分，后面是出手。
+
+| judge | 数据 | L1 | L2 | L4 | L5 |
+|---|---|---|---|---|---|
+| glm-5.2 | DL21 | −0.0052 no call | +0.0645 down | −0.0342 up | −0.0516 up |
+| glm-5.2 | DL22 | +0.0054 no call | +0.0753 down | −0.0808 up | −0.0756 up |
+| glm-5.2 | ANTIQUE | −0.0149 no call | +0.0692 up | −0.0296 down | −0.0220 down |
+| glm-5.2 | TREC-COVID | +0.0142 no call | +0.0237 up | +0.0022 no call | −0.0193 no call |
+
+共 10 次出手：6 次 up，4 次 down。
