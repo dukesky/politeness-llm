@@ -4903,3 +4903,25 @@ judge：qwen/qwen3.7-plus（Alibaba）、deepseek/deepseek-v4-flash 和 v4.1-fla
 ## 之后的流程
 
 Step A（scripts/round10_analysis.py stepa，不对照标签）→ Step B 登记读数并提交（标题 `# Round 10 Step B 登记`；这一轮没有语气包装，没有符号规则的出手）→ Step C（stepc）。结果不论成立与否都在论文里交代；不根据这一轮回头改操作步骤；不为了结果追加采集。
+
+# Round 10 Step B 登记 — Step A 读数
+
+登记时间：以本段的 commit 时间为准。盲态：blind。写本段时，Round 10 的记录没有与任何 pair 的人工等级比较过；`scripts/round10_analysis.py stepc` 没有在这些记录上跑过。人工等级只以总体均分和相关比例进入下面的数字。沿用的旧回答以前见过，见原登记"已经看过的"。
+Step A：`python scripts/round10_analysis.py stepa`，跑两次输出相同，33 行，sha256 1030c4f3ef912056d5969757bdcb81b12d04e307067ae641a3da5adc6f191349。代码、配置和输入与登记的 sha256 相同（git 3adde10）。
+
+## 采集
+
+31,312 条，全部采完：键唯一，没有坏行，服务商与登记相同，没有推理 token；每条都有等级，等级都在自己的候选概率里。花费 5.70 美元，上限 20 美元。
+
+## Step A 读数
+
+相关比例之比 = 判为相关的比例 / 人工相关的比例；大于 1 偏宽，小于 1 偏严。TREC-COVID 的两列对应原登记的两种读法，三轮合在一起算。
+
+| judge | DL21 | TREC-COVID，as fixed（2 级起算相关） | TREC-COVID，looser（1 级起算相关） |
+|---|---|---|---|
+| qwen3.7-plus | 1.316 | 0.512 | 1.305 |
+| deepseek-v4-flash | 1.563 | 0.739 | 1.648 |
+| deepseek-v4.1-flash | 1.551 | 0.687 | 1.535 |
+| glm-5.2 | 1.270 | 0.602 | 1.385 |
+
+方向与 Round 9 相同：DL21 上偏宽；TREC-COVID 上按 as fixed 偏严，按 looser 偏宽。这一轮没有语气包装，没有符号规则的出手。预测写在 Step A 之前，没有改动。
